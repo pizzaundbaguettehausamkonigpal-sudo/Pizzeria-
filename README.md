@@ -16,6 +16,8 @@ Website für das Pizza & Baguettehaus am Königspalast, Westparkstraße 102, 478
 
 Die Website läuft auf Cloudflare Workers (Konfiguration: `wrangler.toml`, Code: `src/worker.js`). Die Speisekarte für die Preisprüfung steht in `public/menu.json`.
 
+Seit 28.11.2026 liegt das Repository im Geschäftskonto `pizzaundbaguettehausamkonigpal-sudo`. Jeder Commit auf `main` wird von Cloudflare Workers Builds automatisch veröffentlicht (Deploy-Befehl `npx wrangler deploy`).
+
 ## Netlify einrichten (alt, nicht mehr in Benutzung)
 
 - **Umgebungsvariable `OWNER_PIN`** (als Secret, Bereich Functions): die PIN des Inhabers für den Inhaber-Login.
