@@ -863,6 +863,7 @@ async function handleApi(req, env) {
     try { b = await req.json(); } catch (e) {}
 
     if (path === "/orders") return saveOrder(b, req, env); // öffentlich (WhatsApp-Anfragen)
+    if (path === "/tg-webhook") return tgWebhook(req, b, env); // Telegram-Nachrichten sofort
     if (path === "/claude-reply") return claudeReply(b, env); // Antwort der Claude-Aufgabe, nur mit gültiger Rückmelde-ID
     if (path.startsWith("/acct/")) return handleAcct(path, b, req, env); // Kundenkonto
     if (path === "/route") return handleRoute(b, req, env); // öffentlich, begrenzt
@@ -1108,13 +1109,47 @@ async function askClaude(env, chat, q) {
 }
 // Holt neue Telegram-Nachrichten: "12 bezahlt" markiert Bestellung 12 als bezahlt (Rechnung geht raus), Ja/Nein für die Rückfrage
 async function tgUpdates(env, kv, ids) {
+  // Webhook aktiv: Telegram liefert Nachrichten sofort an /api/tg-webhook; hier nur noch die Ja/Nein-Antworten abholen
+  if ((await kv.get("tgwh")) === "1") {
+    const lastChk = Number(await kv.get("tgwhchk")) || 0;
+    if (Date.now() - lastChk > 30 * 60000) {
+      await kv.put("tgwhchk", String(Date.now()));
+      const info = await tgApi(env, "getWebhookInfo", {});
+      if (info && info.ok && info.result && info.result.url !== TG_WH_URL) await kv.delete("tgwh"); // Webhook verloren -> wieder abfragen
+    }
+    const q = (await getJSON(kv, "tgq")) || [];
+    if (q.length) await kv.delete("tgq");
+    return q;
+  }
   const off = Number(await kv.get("tgoff")) || 0;
   const r = await tgApi(env, "getUpdates", off ? { offset: off } : {});
   const list = (r && r.result) || [];
+  const out = await tgProcess(env, ids, list);
+  if (list.length) await kv.put("tgoff", String(Math.max(...list.map((u) => u.update_id)) + 1));
+  if (r && r.ok) await ensureWebhook(env, kv);
+  return out;
+}
+const TG_WH_URL = "https://pizzeria-koenigspalast.de/api/tg-webhook";
+async function tgWhSecret(env) {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(env.TELEGRAM_BOT_TOKEN || "") + ":pizzeria-webhook"));
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 48);
+}
+async function ensureWebhook(env, kv) {
+  const r = await tgApi(env, "setWebhook", { url: TG_WH_URL, secret_token: await tgWhSecret(env), allowed_updates: ["message", "callback_query"] });
+  if (r && r.ok) { await kv.put("tgwh", "1"); await kv.put("tgwhchk", String(Date.now())); await kv.delete("tgwhstatus"); }
+  else await kv.put("tgwhstatus", String(JSON.stringify(r || {})).slice(0, 200) + " " + new Date().toISOString());
+}
+// Telegram schickt jede Nachricht sofort hierher (nur mit dem geheimen Kopf-Wert)
+async function tgWebhook(req, b, env) {
+  if (!env.TELEGRAM_BOT_TOKEN || req.headers.get("x-telegram-bot-api-secret-token") !== (await tgWhSecret(env))) return json({ error: "forbidden" }, 403);
+  const kv = env.DATA, ids = await tgRecipients(env);
+  const out = await tgProcess(env, ids, [b]);
+  if (out.length) { const q = (await getJSON(kv, "tgq")) || []; await setJSON(kv, "tgq", q.concat(out).slice(-50), { expirationTtl: 86400 }); }
+  return json({ ok: true });
+}
+async function tgProcess(env, ids, list) {
   const out = [];
-  let maxId = off - 1;
   for (const u of list) {
-    maxId = Math.max(maxId, u.update_id);
     try {
       if (u.callback_query) {
         const cq = u.callback_query, from = String(cq.message && cq.message.chat && cq.message.chat.id);
@@ -1143,7 +1178,6 @@ async function tgUpdates(env, kv, ids) {
       }
     } catch (e) {}
   }
-  if (list.length) await kv.put("tgoff", String(maxId + 1));
   return out;
 }
 // Vor-Ort-Bestellung als bezahlt markieren und Rechnung verschicken (an die Geschäftsmail, bei Anforderung auch an den Kunden)
