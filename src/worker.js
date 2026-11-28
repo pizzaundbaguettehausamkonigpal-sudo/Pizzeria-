@@ -170,7 +170,7 @@ async function opsCommand(env, raw) {
   const save = () => setJSON(kv, "ops", ops);
   const t = raw.replace(/\s+/g, " ").trim();
   const status = () => "Aktueller Stand:\n⏱ Wartezeit: " + (ops.wait ? ops.wait + " Minuten" : "normal") + "\n🛵 Lieferung: " + (ops.delOff ? "PAUSIERT" : "an") + "\n⛔ Ausverkauft: " + ((ops.out || []).join(", ") || "nichts");
-  if (/^(hilfe|befehle|\/start|\/help)$/.test(t)) return "So steuerst du die Website per Nachricht:\n• „wartezeit 45“ – Zubereitungszeit auf 45 Minuten setzen (gilt für Lieferzeit-Mails)\n• „wartezeit normal“ – zurück auf normal\n• „lieferung aus“ / „lieferung an“ – Lieferung pausieren oder wieder an\n• „sucuk aus“ – alles mit Sucuk ausverkauft\n• „sucuk an“ – wieder verfügbar\n• „alles an“ – nichts mehr ausverkauft\n• „12 bezahlt“ – Vor-Ort-Bestellung 12 als bezahlt markieren\n• „status“ – aktueller Stand\n• „check“ – alle Funktionen der Website jetzt prüfen";
+  if (/^(hilfe|befehle|\/start|\/help)$/.test(t)) return "So steuerst du die Website per Nachricht:\n• „wartezeit 45“ – Zubereitungszeit auf 45 Minuten setzen (gilt für Lieferzeit-Mails)\n• „wartezeit normal“ – zurück auf normal\n• „lieferung aus“ / „lieferung an“ – Lieferung pausieren oder wieder an\n• „sucuk aus“ – alles mit Sucuk ausverkauft\n• „sucuk an“ – wieder verfügbar\n• „alles an“ – nichts mehr ausverkauft\n• „12 bezahlt“ – Vor-Ort-Bestellung 12 als bezahlt markieren\n• „status“ – aktueller Stand\n• „check“ – alle Funktionen der Website jetzt prüfen\n• „/start“ oder „zugänge“ – alle Dienste und Zugänge (nur Inhaber-Chat)";
   if (t === "status") return status();
   let m = t.match(/^warte?zeit:? (\d{1,3})(?: ?min(?:uten)?)?$/);
   if (m) { const n = Number(m[1]); if (n < 10 || n > 180) return "Bitte eine Wartezeit zwischen 10 und 180 Minuten angeben."; ops.wait = n; await save(); return "⏱ Wartezeit ist jetzt " + n + " Minuten. Kunden sehen das auf der Website und in der Lieferzeit-Mail."; }
@@ -1004,6 +1004,56 @@ async function tgRecipients(env) {
   const raw = env.TELEGRAM_CHAT_ID || (await env.DATA.get("tgchat")) || "";
   return String(raw).split(/[\s,;]+/).filter(Boolean);
 }
+// ---------- Zugänge: /start im Inhaber-Chat zeigt alle Dienste. Absichtlich OHNE Passwörter (die gehören in einen Passwort-Manager). ----------
+const ACCESS = [
+  { k: "gmail", i: "📧", n: "Gmail", f: "Geschäftsmail – Schlüssel zu allen anderen Diensten", u: "https://mail.google.com", login: "pizzaundbaguettehausamkonigpal@gmail.com", way: "E-Mail + Passwort (Passwort-Manager)", role: "Inhaberin", note: "Fast alle Dienste melden sich mit „Mit Google anmelden“ über dieses Konto an. Unbedingt Zwei-Faktor-Anmeldung einschalten." },
+  { k: "cf", i: "☁️", n: "Cloudflare", f: "Website, Kundendatenbank, alle geheimen Schlüssel", u: "https://dash.cloudflare.com", login: "pizzaundbaguettehausamkonigpal@gmail.com", way: "„Mit Google anmelden“", role: "Super Administrator", note: "Website = Worker „pizzeria“. Schlüssel und PINs: Workers & Pages → pizzeria → Settings → Variables and secrets. Kunden: D1 „pizzeria-kunden“." },
+  { k: "gh", i: "🐙", n: "GitHub", f: "Quellcode – jede Änderung geht automatisch online", u: "https://github.com/pizzaundbaguettehausamkonigpal-sudo/Pizzeria-", login: "pizzaundbaguettehausamkonigpal-sudo", way: "„Continue with Google“ (Geschäftsmail)", role: "Eigentümer des Repositorys", note: "Commits auf „main“ werden von Cloudflare in ca. 1 Minute veröffentlicht. Vorschläge von Claude kommen als Pull Request." },
+  { k: "stripe", i: "💳", n: "Stripe", f: "Online-Bezahlung, Auszahlungen, Rückerstattungen", u: "https://dashboard.stripe.com", login: "pizzaundbaguettehausamkonigpal@gmail.com", way: "E-Mail + Passwort (Passwort-Manager)", role: "Inhaberin (Züleyha Kivanc)", note: "Rückerstattungen: Zahlungen → Zahlung öffnen → Erstatten. Stripe behält dabei seine Gebühr." },
+  { k: "gcp", i: "🗺️", n: "Google Cloud", f: "Lieferkosten, Adressprüfung, Google-Bewertung", u: "https://console.cloud.google.com/?project=exemplary-proxy-515811-t3", login: "pizzaundbaguettehausamkonigpal@gmail.com", way: "Google-Konto (Geschäftsmail)", role: "Inhaber + Abrechnungskonto-Administrator", note: "Projekt „pizzeria-koenigspalast“. Abrechnung über das Konto „Pizzeria Königspalast“ (Lastschrift). Ohne aktive Abrechnung keine Lieferkosten-Berechnung." },
+  { k: "resend", i: "✉️", n: "Resend", f: "E-Mail-Versand: Bestätigungen, Rechnungen, Warnungen", u: "https://resend.com/login", login: "pizzaundbaguettehausamkonigpal@gmail.com", way: "„Continue with Google“", role: "Inhaber", note: "Verschickt von @pizzeria-koenigspalast.de. Die DNS-Einträge dafür nicht löschen." },
+  { k: "ionos", i: "🌐", n: "IONOS", f: "Domain pizzeria-koenigspalast.de (jährlich bezahlen!)", u: "https://login.ionos.de", login: "IONOS-Kundennummer bzw. hinterlegte E-Mail", way: "Kundennummer/E-Mail + Passwort (Passwort-Manager)", role: "Vertragsinhaber", note: "Läuft die Zahlung aus, ist die Website offline. Rechnungs-E-Mail auf die Geschäftsmail stellen. DNS nicht ohne Not ändern." },
+  { k: "web", i: "🍕", n: "Website-Inhaberbereich", f: "Öffnen/Schließen, Preise, Bestellungen", u: "https://pizzeria-koenigspalast.de", login: "Inhaber-PIN (Mitarbeiter: Mitarbeiter-PIN)", way: "Ganz unten auf der Website „Inhaber“ antippen", role: "Inhaber", note: "PINs ändern: Cloudflare → pizzeria → Variables and secrets → OWNER_PIN / STAFF_PIN." },
+  { k: "tg", i: "🤖", n: "Telegram-Bot", f: "Bestellungen aufs Handy, Befehle wie „status“", u: "https://t.me/BotFather", login: "Telegram-Konto, das den Bot angelegt hat", way: "Telegram-App → @BotFather", role: "Bot-Besitzer", note: "Befehle: „hilfe“. Neuer Bot-Schlüssel: @BotFather → /revoke, dann in Cloudflare TELEGRAM_BOT_TOKEN ersetzen." },
+  { k: "claude", i: "🧠", n: "Claude", f: "Automatische Fehlerbehebung per Telegram-Button", u: "https://claude.ai/code/routines", login: "Claude-Konto von Abuzer", way: "claude.ai", role: "Besitzer der Aufgabe „Website-Fehler beheben“", note: "Startlink und Schlüssel stehen in Cloudflare als CLAUDE_FIX_URL / CLAUDE_FIX_TOKEN." },
+];
+async function accessReply(env, chat, key, msgId) {
+  if (!key || key === "menu") {
+    const text = "🔐 Zugänge – Pizza & Baguettehaus am Königspalast\n\nTippe auf einen Dienst, um Login-Adresse, Benutzer und Anmeldeweg zu sehen. Passwörter stehen hier absichtlich nicht – die gehören in einen Passwort-Manager.\n\n" + ACCESS.map((a) => a.i + " " + a.n + " – " + a.f).join("\n");
+    const kb = ACCESS.map((a) => [{ text: a.i + " " + a.n + " – " + a.f.split(/[,:–(]/)[0].trim(), callback_data: "acc:" + a.k }]);
+    return tgApi(env, "sendMessage", { chat_id: chat, text, reply_markup: { inline_keyboard: kb } });
+  }
+  const a = ACCESS.find((x) => x.k === key);
+  if (!a) return;
+  const text = a.i + " " + a.n + "\n" + a.f + "\n\n🔗 Anmelden: " + a.u + "\n👤 Login: " + a.login + "\n🔑 Anmeldeweg: " + a.way + "\n🎖 Rolle: " + a.role + "\n\nℹ️ " + a.note;
+  return tgApi(env, "sendMessage", { chat_id: chat, text, disable_web_page_preview: true, reply_markup: { inline_keyboard: [[{ text: "🔗 " + a.n + " öffnen", url: a.u }], [{ text: "⬅️ Alle Dienste", callback_data: "acc:menu" }]] } });
+}
+// ---------- Claude-Fehlerbehebung: startet die Claude-Aufgabe (Abo) über ihren API-Startlink ----------
+function fixMarkup(env, text) {
+  if (!env.CLAUDE_FIX_URL || !env.CLAUDE_FIX_TOKEN || !/^⚠️/.test(String(text || ""))) return undefined;
+  return { inline_keyboard: [[{ text: "🔧 Mit Claude beheben", callback_data: "fix:1" }]] };
+}
+async function claudeFix(env, chat) {
+  const kv = env.DATA, say = (t) => tgApi(env, "sendMessage", { chat_id: chat, text: t, disable_web_page_preview: true });
+  if (!env.CLAUDE_FIX_URL || !env.CLAUDE_FIX_TOKEN) return say("ℹ️ Die Claude-Fehlerbehebung ist noch nicht eingerichtet (CLAUDE_FIX_URL / CLAUDE_FIX_TOKEN fehlen in Cloudflare).");
+  const sc = await getJSON(kv, "selfcheck");
+  const bad = ((sc && sc.res) || []).filter((x) => !x.ok);
+  if (!bad.length) return say("✅ Der letzte Check hat keine Fehler gefunden – es gibt nichts zu beheben. Schreib „check“ für einen neuen Check.");
+  const last = Number(await kv.get("fixlast")) || 0;
+  if (Date.now() - last < 15 * 60000) return say("⏳ Claude wurde vor weniger als 15 Minuten schon gestartet. Bitte das Ergebnis abwarten.");
+  const when = new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(sc.t));
+  const text = ("Selbsttest der Website pizzeria-koenigspalast.de vom " + when + " (Europe/Berlin).\n\nFEHLER:\n" + bad.map((x) => "- " + x.n + ": " + x.d + "\n  Hinweis aus dem Selbsttest: " + x.fix).join("\n") + "\n\nIN ORDNUNG:\n" + sc.res.filter((x) => x.ok).map((x) => "- " + x.n + (x.d ? " (" + x.d + ")" : "")).join("\n")).slice(0, 8000);
+  try {
+    const r = await fetch(env.CLAUDE_FIX_URL, { method: "POST", headers: { authorization: "Bearer " + env.CLAUDE_FIX_TOKEN, "anthropic-beta": "experimental-cc-routine-2026-04-01", "anthropic-version": "2023-06-01", "content-type": "application/json" }, body: JSON.stringify({ text }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { await kv.put("fixstatus", "fehler-" + r.status + " " + new Date().toISOString()); return say("⚠️ Claude konnte nicht gestartet werden (HTTP " + r.status + (r.status === 401 ? ": Schlüssel CLAUDE_FIX_TOKEN ungültig" : r.status === 429 ? ": zu viele Starts oder Abo-Kontingent aufgebraucht" : "") + "). Bitte später erneut versuchen."); }
+    await kv.put("fixlast", String(Date.now()));
+    await kv.put("fixstatus", "ok " + new Date().toISOString());
+    return say("🔧 Claude sucht jetzt nach der Ursache (" + bad.map((x) => x.n).join(", ") + ").\n\nLässt sich der Fehler im Code beheben, kommt ein Änderungsvorschlag (Pull Request) auf GitHub – online geht er erst, wenn ihr ihn freigebt. Liegt das Problem in einem Konto (z. B. Google-Abrechnung, Stripe-Schlüssel), erklärt Claude, was zu tun ist.\n\nVerlauf live ansehen: " + (j.claude_code_session_url || "https://claude.ai/code"));
+  } catch (e) {
+    return say("⚠️ Claude konnte nicht gestartet werden (" + String((e && e.message) || e).slice(0, 100) + ").");
+  }
+}
 // Holt neue Telegram-Nachrichten: "12 bezahlt" markiert Bestellung 12 als bezahlt (Rechnung geht raus), Ja/Nein für die Rückfrage
 async function tgUpdates(env, kv, ids) {
   const off = Number(await kv.get("tgoff")) || 0;
@@ -1020,11 +1070,14 @@ async function tgUpdates(env, kv, ids) {
         await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id });
         if (ids.includes(from) && (parts[0] === "ja" || parts[0] === "nein")) out.push({ ans: parts[0], id: parts[1] });
         if (ids.includes(from) && parts[0] === "st") await setOrderStatus(env, parts[1], parts[2], from);
+        if (parts[0] === "acc" && from === ids[0]) await accessReply(env, from, parts[1], cq.message && cq.message.message_id);
+        if (parts[0] === "fix" && from === ids[0]) await claudeFix(env, from);
       } else if (u.message && u.message.text && ids.includes(String(u.message.chat.id))) {
         const raw = u.message.text.trim().toLowerCase();
         const pm = raw.match(/^(?:nr\.?\s*|#)?(o?\d{1,6})\s*(?:ist\s+)?bezahlt[.!]?$/) || raw.match(/^bezahlt:?\s*(?:nr\.?\s*|#)?(o?\d{1,6})[.!]?$/);
         if (pm) { await markPaid(env, pm[1].toUpperCase(), String(u.message.chat.id)); continue; }
-        if (/^(check|prüfen|pruefen|test|selbsttest)$/.test(raw)) { await tgApi(env, "sendMessage", { chat_id: String(u.message.chat.id), text: (await selfCheck(env, true)).slice(0, 4000) }); continue; }
+        if (/^\/?(start|zugänge|zugaenge|zugang|zugangsdaten|dienste)$/.test(raw) && String(u.message.chat.id) === ids[0]) { await accessReply(env, ids[0], "menu"); continue; }
+        if (/^(check|prüfen|pruefen|test|selbsttest)$/.test(raw)) { const ct = await selfCheck(env, true); await tgApi(env, "sendMessage", { chat_id: String(u.message.chat.id), text: ct.slice(0, 4000), reply_markup: String(u.message.chat.id) === ids[0] ? fixMarkup(env, ct) : undefined }); continue; }
         const oc = await opsCommand(env, raw);
         if (oc) { await tgApi(env, "sendMessage", { chat_id: String(u.message.chat.id), text: oc }); continue; }
         const tx = raw.replace(/[^a-zäöü]/g, "");
@@ -1312,7 +1365,8 @@ async function selfCheck(env, manual) {
   if (!manual && badList.length) {
     let mailed = false;
     if (env.RESEND_API_KEY) mailed = await sendMail(env, INV_COPY_TO, "⚠️ Website pizzeria-koenigspalast.de: " + badList.length + " Problem" + (badList.length === 1 ? "" : "e") + " (" + badList.map((x) => x.n).join(", ").slice(0, 120) + ")", text + "\n\nDiese Prüfung läuft jeden Morgen um 7 Uhr automatisch. In Telegram kannst du jederzeit „check“ schreiben, um sofort zu prüfen.");
-    for (const cid of await tgRecipients(env)) await tgApi(env, "sendMessage", { chat_id: cid, text: (text + (mailed ? "" : "\n\n(Die Warn-Mail konnte nicht verschickt werden.)")).slice(0, 4000) });
+    const rcp = await tgRecipients(env);
+    for (const cid of rcp) await tgApi(env, "sendMessage", { chat_id: cid, text: (text + (mailed ? "" : "\n\n(Die Warn-Mail konnte nicht verschickt werden.)")).slice(0, 4000), reply_markup: cid === rcp[0] ? fixMarkup(env, text) : undefined });
   }
   return text;
 }
