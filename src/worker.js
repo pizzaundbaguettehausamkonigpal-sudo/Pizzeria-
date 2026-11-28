@@ -170,7 +170,7 @@ async function opsCommand(env, raw) {
   const save = () => setJSON(kv, "ops", ops);
   const t = raw.replace(/\s+/g, " ").trim();
   const status = () => "Aktueller Stand:\n⏱ Wartezeit: " + (ops.wait ? ops.wait + " Minuten" : "normal") + "\n🛵 Lieferung: " + (ops.delOff ? "PAUSIERT" : "an") + "\n⛔ Ausverkauft: " + ((ops.out || []).join(", ") || "nichts");
-  if (/^(hilfe|befehle|\/start|\/help)$/.test(t)) return "So steuerst du die Website per Nachricht:\n• „wartezeit 45“ – Zubereitungszeit auf 45 Minuten setzen (gilt für Lieferzeit-Mails)\n• „wartezeit normal“ – zurück auf normal\n• „lieferung aus“ / „lieferung an“ – Lieferung pausieren oder wieder an\n• „sucuk aus“ – alles mit Sucuk ausverkauft\n• „sucuk an“ – wieder verfügbar\n• „alles an“ – nichts mehr ausverkauft\n• „12 bezahlt“ – Vor-Ort-Bestellung 12 als bezahlt markieren\n• „status“ – aktueller Stand\n• „check“ – alle Funktionen der Website jetzt prüfen\n• „/start“ oder „zugänge“ – alle Dienste und Zugänge (nur Inhaber-Chat)";
+  if (/^(hilfe|befehle|\/start|\/help)$/.test(t)) return "So steuerst du die Website per Nachricht:\n• „wartezeit 45“ – Zubereitungszeit auf 45 Minuten setzen (gilt für Lieferzeit-Mails)\n• „wartezeit normal“ – zurück auf normal\n• „lieferung aus“ / „lieferung an“ – Lieferung pausieren oder wieder an\n• „sucuk aus“ – alles mit Sucuk ausverkauft\n• „sucuk an“ – wieder verfügbar\n• „alles an“ – nichts mehr ausverkauft\n• „12 bezahlt“ – Vor-Ort-Bestellung 12 als bezahlt markieren\n• „status“ – aktueller Stand\n• „check“ – alle Funktionen der Website jetzt prüfen\n• „/start“ oder „zugänge“ – alle Dienste und Zugänge (nur Inhaber-Chat)\n• „frage …“ – Claude etwas zur Website fragen, z. B. „frage Wie ändere ich einen Preis?“ (nur Inhaber-Chat)";
   if (t === "status") return status();
   let m = t.match(/^warte?zeit:? (\d{1,3})(?: ?min(?:uten)?)?$/);
   if (m) { const n = Number(m[1]); if (n < 10 || n > 180) return "Bitte eine Wartezeit zwischen 10 und 180 Minuten angeben."; ops.wait = n; await save(); return "⏱ Wartezeit ist jetzt " + n + " Minuten. Kunden sehen das auf der Website und in der Lieferzeit-Mail."; }
@@ -863,6 +863,7 @@ async function handleApi(req, env) {
     try { b = await req.json(); } catch (e) {}
 
     if (path === "/orders") return saveOrder(b, req, env); // öffentlich (WhatsApp-Anfragen)
+    if (path === "/claude-reply") return claudeReply(b, env); // Antwort der Claude-Aufgabe, nur mit gültiger Rückmelde-ID
     if (path.startsWith("/acct/")) return handleAcct(path, b, req, env); // Kundenkonto
     if (path === "/route") return handleRoute(b, req, env); // öffentlich, begrenzt
     if (path === "/checkout") return handleCheckout(b, req, env); // öffentlich, begrenzt
@@ -1042,17 +1043,60 @@ async function claudeFix(env, chat) {
   const last = Number(await kv.get("fixlast")) || 0;
   if (Date.now() - last < 15 * 60000) return say("⏳ Claude wurde vor weniger als 15 Minuten schon gestartet. Bitte das Ergebnis abwarten.");
   const when = new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(sc.t));
-  const text = ("Selbsttest der Website pizzeria-koenigspalast.de vom " + when + " (Europe/Berlin).\n\nFEHLER:\n" + bad.map((x) => "- " + x.n + ": " + x.d + "\n  Hinweis aus dem Selbsttest: " + x.fix).join("\n") + "\n\nIN ORDNUNG:\n" + sc.res.filter((x) => x.ok).map((x) => "- " + x.n + (x.d ? " (" + x.d + ")" : "")).join("\n")).slice(0, 8000);
+  const rid = await newReplyId(env, chat, "fix");
+  const text = ("ART: FEHLERBERICHT\nRÜCKMELDE-ID: " + rid + "\n\nSelbsttest der Website pizzeria-koenigspalast.de vom " + when + " (Europe/Berlin).\n\nFEHLER:\n" + bad.map((x) => "- " + x.n + ": " + x.d + "\n  Hinweis aus dem Selbsttest: " + x.fix).join("\n") + "\n\nIN ORDNUNG:\n" + sc.res.filter((x) => x.ok).map((x) => "- " + x.n + (x.d ? " (" + x.d + ")" : "")).join("\n")).slice(0, 8000);
+  const f = await fireClaude(env, text);
+  if (!f.ok) return say(f.msg);
+  await kv.put("fixlast", String(Date.now()));
+  return say("🔧 Claude sucht jetzt nach der Ursache (" + bad.map((x) => x.n).join(", ") + ").\n\nDie Antwort kommt hier in Telegram, meist nach 1–5 Minuten. Lässt sich der Fehler im Code beheben, kommt zusätzlich ein Änderungsvorschlag (Pull Request) auf GitHub – online geht er erst, wenn ihr ihn freigebt.");
+}
+// Startet die Claude-Aufgabe (Abo) über ihren API-Startlink
+async function fireClaude(env, text) {
+  const kv = env.DATA;
   try {
-    const r = await fetch(env.CLAUDE_FIX_URL, { method: "POST", headers: { authorization: "Bearer " + env.CLAUDE_FIX_TOKEN, "anthropic-beta": "experimental-cc-routine-2026-04-01", "anthropic-version": "2023-06-01", "content-type": "application/json" }, body: JSON.stringify({ text }) });
+    const r = await fetch(env.CLAUDE_FIX_URL, { method: "POST", headers: { authorization: "Bearer " + env.CLAUDE_FIX_TOKEN, "anthropic-beta": "experimental-cc-routine-2026-04-01", "anthropic-version": "2023-06-01", "content-type": "application/json" }, body: JSON.stringify({ text: String(text).slice(0, 9000) }) });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) { await kv.put("fixstatus", "fehler-" + r.status + " " + new Date().toISOString()); return say("⚠️ Claude konnte nicht gestartet werden (HTTP " + r.status + (r.status === 401 ? ": Schlüssel CLAUDE_FIX_TOKEN ungültig" : r.status === 429 ? ": zu viele Starts oder Abo-Kontingent aufgebraucht" : "") + "). Bitte später erneut versuchen."); }
-    await kv.put("fixlast", String(Date.now()));
+    if (!r.ok) { await kv.put("fixstatus", "fehler-" + r.status + " " + new Date().toISOString()); return { ok: false, msg: "⚠️ Claude konnte nicht gestartet werden (HTTP " + r.status + (r.status === 401 ? ": Schlüssel CLAUDE_FIX_TOKEN ungültig" : r.status === 429 ? ": zu viele Starts oder Abo-Kontingent aufgebraucht" : "") + "). Bitte später erneut versuchen." }; }
     await kv.put("fixstatus", "ok " + new Date().toISOString());
-    return say("🔧 Claude sucht jetzt nach der Ursache (" + bad.map((x) => x.n).join(", ") + ").\n\nLässt sich der Fehler im Code beheben, kommt ein Änderungsvorschlag (Pull Request) auf GitHub – online geht er erst, wenn ihr ihn freigebt. Liegt das Problem in einem Konto (z. B. Google-Abrechnung, Stripe-Schlüssel), erklärt Claude, was zu tun ist.\n\nVerlauf live ansehen: " + (j.claude_code_session_url || "https://claude.ai/code"));
+    return { ok: true, url: j.claude_code_session_url || "" };
   } catch (e) {
-    return say("⚠️ Claude konnte nicht gestartet werden (" + String((e && e.message) || e).slice(0, 100) + ").");
+    return { ok: false, msg: "⚠️ Claude konnte nicht gestartet werden (" + String((e && e.message) || e).slice(0, 100) + ")." };
   }
+}
+// Einmalige Rückmelde-ID: nur wer sie kennt (die gestartete Claude-Aufgabe), kann in diesen Chat antworten. Gilt 3 Stunden, höchstens 5 Nachrichten.
+async function newReplyId(env, chat, kind) {
+  const id = crypto.randomUUID().replace(/-/g, "") + crypto.randomUUID().replace(/-/g, "").slice(0, 8);
+  await setJSON(env.DATA, "cr:" + id, { chat: String(chat), kind, n: 0, t: Date.now() }, { expirationTtl: 3 * 3600 });
+  return id;
+}
+async function claudeReply(b, env) {
+  const id = String((b && b.id) || ""), text = String((b && b.text) || "").trim();
+  if (!/^[a-f0-9]{40}$/.test(id) || !text) return json({ error: "ungültig" }, 400);
+  const rec = await getJSON(env.DATA, "cr:" + id);
+  if (!rec) return json({ error: "unbekannte oder abgelaufene ID" }, 404);
+  if (rec.n >= 5) return json({ error: "zu viele Antworten" }, 429);
+  rec.n++;
+  await setJSON(env.DATA, "cr:" + id, rec, { expirationTtl: 3 * 3600 });
+  const head = rec.kind === "fix" ? "🔧 Claude zur Fehlermeldung:\n\n" : "🧠 Claude:\n\n";
+  const full = head + text.slice(0, 12000);
+  for (let i = 0; i < full.length; i += 3900) await tgApi(env, "sendMessage", { chat_id: rec.chat, text: full.slice(i, i + 3900), disable_web_page_preview: true });
+  return json({ ok: true });
+}
+// Freie Frage an Claude aus dem Inhaber-Chat („frage …“)
+async function askClaude(env, chat, q) {
+  const kv = env.DATA, say = (t) => tgApi(env, "sendMessage", { chat_id: chat, text: t });
+  if (!env.CLAUDE_FIX_URL || !env.CLAUDE_FIX_TOKEN) return say("ℹ️ Claude ist noch nicht eingerichtet (CLAUDE_FIX_URL / CLAUDE_FIX_TOKEN fehlen in Cloudflare).");
+  if (q.length < 3) return say("Schreib deine Frage direkt hinter „frage“, zum Beispiel:\nfrage Wie ändere ich den Preis der Pizza Margherita?\nfrage Warum kam heute keine Bestell-Mail?");
+  const now = Date.now(), last = Number(await kv.get("asklast")) || 0;
+  if (now - last < 60000) return say("⏳ Bitte warte eine Minute bis zur nächsten Frage.");
+  const hk = "askcnt:" + Math.floor(now / 3600000), cnt = Number(await kv.get(hk)) || 0;
+  if (cnt >= 15) return say("⏳ In dieser Stunde wurden schon 15 Fragen gestellt. Bitte später noch einmal.");
+  const rid = await newReplyId(env, chat, "ask");
+  const f = await fireClaude(env, "ART: FRAGE\nRÜCKMELDE-ID: " + rid + "\n\nFrage der Inhaber (per Telegram):\n" + q.slice(0, 4000));
+  if (!f.ok) return say(f.msg);
+  await kv.put("asklast", String(now));
+  await kv.put(hk, String(cnt + 1), { expirationTtl: 7200 });
+  return say("🧠 Deine Frage ist bei Claude angekommen. Die Antwort kommt hier in Telegram, meist nach 1–3 Minuten.");
 }
 // Holt neue Telegram-Nachrichten: "12 bezahlt" markiert Bestellung 12 als bezahlt (Rechnung geht raus), Ja/Nein für die Rückfrage
 async function tgUpdates(env, kv, ids) {
@@ -1077,6 +1121,8 @@ async function tgUpdates(env, kv, ids) {
         const pm = raw.match(/^(?:nr\.?\s*|#)?(o?\d{1,6})\s*(?:ist\s+)?bezahlt[.!]?$/) || raw.match(/^bezahlt:?\s*(?:nr\.?\s*|#)?(o?\d{1,6})[.!]?$/);
         if (pm) { await markPaid(env, pm[1].toUpperCase(), String(u.message.chat.id)); continue; }
         if (/^\/?(start|zugänge|zugaenge|zugang|zugangsdaten|dienste)$/.test(raw) && String(u.message.chat.id) === ids[0]) { await accessReply(env, ids[0], "menu"); continue; }
+        const fq = u.message.text.trim().match(/^\/?(?:frage|claude|ki)(?:\s*[:,-]\s*|\s+|$)([\s\S]*)$/i);
+        if (fq && String(u.message.chat.id) === ids[0]) { await askClaude(env, ids[0], fq[1].trim()); continue; }
         if (/^(check|prüfen|pruefen|test|selbsttest)$/.test(raw)) { const ct = await selfCheck(env, true); await tgApi(env, "sendMessage", { chat_id: String(u.message.chat.id), text: ct.slice(0, 4000), reply_markup: String(u.message.chat.id) === ids[0] ? fixMarkup(env, ct) : undefined }); continue; }
         const oc = await opsCommand(env, raw);
         if (oc) { await tgApi(env, "sendMessage", { chat_id: String(u.message.chat.id), text: oc }); continue; }
