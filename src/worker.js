@@ -1070,7 +1070,7 @@ async function claudeFix(env, chat, demo) {
   const f = await fireClaude(env, text);
   if (!f.ok) return say(f.msg);
   if (!demo) await kv.put("fixlast", String(Date.now()));
-  return say("🔧 Claude sucht jetzt nach der Ursache (" + bad.map((x) => x.n).join(", ") + ").\n\nDie Antwort kommt hier in Telegram, meist nach 1–5 Minuten. Lässt sich der Fehler im Code beheben, kommt zusätzlich ein Änderungsvorschlag (Pull Request) auf GitHub – online geht er erst, wenn ihr ihn freigebt.");
+  return say("🔧 Claude sucht jetzt nach der Ursache (" + bad.map((x) => x.n).join(", ") + ").\n\nDie Antwort kommt hier in Telegram, meist nach 1–5 Minuten. Lässt sich der Fehler im Code beheben, schreibt Claude die Korrektur gleich mit – ihr bekommt dann die Buttons „Freigeben“ und „Verwerfen“. Online geht nichts ohne euer OK.");
 }
 // Startet die Claude-Aufgabe (Abo) über ihren API-Startlink
 async function fireClaude(env, text) {
@@ -1086,6 +1086,20 @@ async function fireClaude(env, text) {
   }
 }
 // Einmalige Rückmelde-ID: nur wer sie kennt (die gestartete Claude-Aufgabe), kann in diesen Chat antworten. Gilt 3 Stunden, höchstens 5 Nachrichten.
+// Freigeben / Verwerfen / Rückgängig: startet Claude mit dem passenden Auftrag
+async function prDecision(env, chat, act, num) {
+  const say = (t) => tgApi(env, "sendMessage", { chat_id: chat, text: t });
+  if (!/^(ok|no|undo)$/.test(String(act)) || !/^\d{1,6}$/.test(String(num))) return;
+  if (!env.CLAUDE_FIX_URL || !env.CLAUDE_FIX_TOKEN) return say("ℹ️ Claude ist nicht eingerichtet.");
+  const lk = "prlock:" + num + ":" + act;
+  if (await env.DATA.get(lk)) return say("⏳ Läuft schon – bitte kurz warten.");
+  await env.DATA.put(lk, "1", { expirationTtl: 300 });
+  const art = act === "ok" ? "FREIGABE" : act === "no" ? "VERWERFEN" : "RÜCKGÄNGIG";
+  const rid = await newReplyId(env, chat, "pr");
+  const f = await fireClaude(env, "ART: " + art + "\nRÜCKMELDE-ID: " + rid + "\nPULL-REQUEST: #" + num + "\n\nDie Inhaber haben im Telegram-Chat auf „" + (act === "ok" ? "Freigeben" : act === "no" ? "Verwerfen" : "Rückgängig machen") + "“ getippt.");
+  if (!f.ok) { await env.DATA.delete(lk); return say(f.msg); }
+  return say(act === "ok" ? "✅ Wird freigegeben … Claude stellt die Korrektur online und prüft danach die Website. Meldung kommt hier in 2–4 Minuten." : act === "no" ? "❌ Wird verworfen … Claude schließt den Vorschlag. Online ändert sich nichts." : "↩️ Wird rückgängig gemacht … Claude stellt den vorherigen Stand wieder her. Meldung kommt hier in 2–4 Minuten.");
+}
 async function newReplyId(env, chat, kind) {
   const id = crypto.randomUUID().replace(/-/g, "") + crypto.randomUUID().replace(/-/g, "").slice(0, 8);
   await setJSON(env.DATA, "cr:" + id, { chat: String(chat), kind, n: 0, t: Date.now() }, { expirationTtl: 3 * 3600 });
@@ -1099,9 +1113,14 @@ async function claudeReply(b, env) {
   if (rec.n >= 5) return json({ error: "zu viele Antworten" }, 429);
   rec.n++;
   await setJSON(env.DATA, "cr:" + id, rec, { expirationTtl: 3 * 3600 });
-  const head = rec.kind === "fix" ? "🔧 Claude zur Fehlermeldung:\n\n" : "🧠 Claude:\n\n";
-  const full = head + text.slice(0, 12000);
-  for (let i = 0; i < full.length; i += 3900) await tgApi(env, "sendMessage", { chat_id: rec.chat, text: full.slice(i, i + 3900), disable_web_page_preview: true });
+  const head = rec.kind === "fix" ? "🔧 Claude zur Fehlermeldung:\n\n" : rec.kind === "pr" ? "🛠 Claude:\n\n" : "🧠 Claude:\n\n";
+  const prOpen = text.match(/PR-NUMMER:\s*#?(\d{1,6})/i), prDone = text.match(/FREIGEGEBEN:\s*#?(\d{1,6})/i);
+  const clean = text.replace(/^.*(PR-NUMMER|FREIGEGEBEN):.*$/gim, "").trim();
+  const full = head + clean.slice(0, 12000);
+  let kb;
+  if (prOpen) kb = { inline_keyboard: [[{ text: "✅ Freigeben (online stellen)", callback_data: "pr:ok:" + prOpen[1] }], [{ text: "❌ Verwerfen", callback_data: "pr:no:" + prOpen[1] }]] };
+  else if (prDone) kb = { inline_keyboard: [[{ text: "↩️ Rückgängig machen", callback_data: "pr:undo:" + prDone[1] }]] };
+  for (let i = 0; i < full.length; i += 3900) await tgApi(env, "sendMessage", { chat_id: rec.chat, text: full.slice(i, i + 3900), disable_web_page_preview: true, reply_markup: i + 3900 >= full.length ? kb : undefined });
   return json({ ok: true });
 }
 // Freie Frage an Claude aus dem Inhaber-Chat („frage …“)
@@ -1174,6 +1193,7 @@ async function tgProcess(env, ids, list) {
         if ((parts[0] === "acc" || parts[0] === "fix") && !own.includes(from)) await tgApi(env, "sendMessage", { chat_id: from, text: lockedText(from) });
         if (parts[0] === "acc" && own.includes(from)) await accessReply(env, from, parts[1], cq.message && cq.message.message_id);
         if (parts[0] === "fix" && own.includes(from)) await claudeFix(env, from, parts[1] === "demo");
+        if (parts[0] === "pr") { if (own.includes(from)) await prDecision(env, from, parts[1], parts[2]); else await tgApi(env, "sendMessage", { chat_id: from, text: lockedText(from) }); }
       } else if (u.message && u.message.text && ids.includes(String(u.message.chat.id))) {
         const raw = u.message.text.trim().toLowerCase();
         const pm = raw.match(/^(?:nr\.?\s*|#)?(o?\d{1,6})\s*(?:ist\s+)?bezahlt[.!]?$/) || raw.match(/^bezahlt:?\s*(?:nr\.?\s*|#)?(o?\d{1,6})[.!]?$/);
