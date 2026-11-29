@@ -170,7 +170,7 @@ async function opsCommand(env, raw) {
   const save = () => setJSON(kv, "ops", ops);
   const t = raw.replace(/\s+/g, " ").trim();
   const status = () => "Aktueller Stand:\n⏱ Wartezeit: " + (ops.wait ? ops.wait + " Minuten" : "normal") + "\n🛵 Lieferung: " + (ops.delOff ? "PAUSIERT" : "an") + "\n⛔ Ausverkauft: " + ((ops.out || []).join(", ") || "nichts");
-  if (/^(hilfe|befehle|\/start|\/help)$/.test(t)) return "So steuerst du die Website per Nachricht:\n• „wartezeit 45“ – Zubereitungszeit auf 45 Minuten setzen (gilt für Lieferzeit-Mails)\n• „wartezeit normal“ – zurück auf normal\n• „lieferung aus“ / „lieferung an“ – Lieferung pausieren oder wieder an\n• „sucuk aus“ – alles mit Sucuk ausverkauft\n• „sucuk an“ – wieder verfügbar\n• „alles an“ – nichts mehr ausverkauft\n• „12 bezahlt“ – Vor-Ort-Bestellung 12 als bezahlt markieren\n• „status“ – aktueller Stand\n• „check“ – alle Funktionen der Website jetzt prüfen\n• „/start“ oder „zugänge“ – alle Dienste und Zugänge (nur Inhaber)\n• „id“ – eigene Chat-ID anzeigen\n• „frage …“ – Claude etwas zur Website fragen, z. B. „frage Wie ändere ich einen Preis?“ (nur Inhaber-Chat)";
+  if (/^(hilfe|befehle|\/start|\/help)$/.test(t)) return "Am einfachsten: „/start“ schreiben oder unten auf „🏠 Menü“ tippen – dann geht alles per Knopf.\n\nOder per Nachricht:\n• „wartezeit 45“ – Zubereitungszeit auf 45 Minuten setzen (gilt für Lieferzeit-Mails)\n• „wartezeit normal“ – zurück auf normal\n• „lieferung aus“ / „lieferung an“ – Lieferung pausieren oder wieder an\n• „sucuk aus“ – alles mit Sucuk ausverkauft\n• „sucuk an“ – wieder verfügbar\n• „alles an“ – nichts mehr ausverkauft\n• „12 bezahlt“ – Vor-Ort-Bestellung 12 als bezahlt markieren\n• „status“ – aktueller Stand\n• „check“ – alle Funktionen der Website jetzt prüfen\n• „/start“ – Hauptmenü mit Knöpfen\n• „zugänge“ – alle Dienste und Zugänge (nur Inhaber)\n• „id“ – eigene Chat-ID anzeigen\n• „frage …“ – Claude etwas zur Website fragen, z. B. „frage Wie ändere ich einen Preis?“ (nur Inhaber-Chat)";
   if (t === "status") return status();
   let m = t.match(/^warte?zeit:? (\d{1,3})(?: ?min(?:uten)?)?$/);
   if (m) { const n = Number(m[1]); if (n < 10 || n > 180) return "Bitte eine Wartezeit zwischen 10 und 180 Minuten angeben."; ops.wait = n; await save(); return "⏱ Wartezeit ist jetzt " + n + " Minuten. Kunden sehen das auf der Website und in der Lieferzeit-Mail."; }
@@ -1027,10 +1027,82 @@ function ownerIds(env, ids) {
 function lockedText(chat) {
   return "🔒 Diese Funktion (Zugänge, Fragen an Claude) ist nur für Inhaber freigeschaltet.\n\nDeine Chat-ID: " + chat + "\n\nZum Freischalten diese Nummer in Cloudflare bei TELEGRAM_OWNER_IDS eintragen (Workers & Pages → pizzeria → Settings → Variables and secrets).";
 }
+// ---------- Hauptmenü (/start) mit Knöpfen ----------
+const ASK_PROMPT = "🧠 Schreib jetzt deine Frage an Claude";
+const BACK = [{ text: "🏠 Hauptmenü", callback_data: "m:home" }];
+async function tgShow(env, chat, msgId, text, kb) {
+  if (msgId) { const r = await tgApi(env, "editMessageText", { chat_id: chat, message_id: msgId, text, reply_markup: kb, disable_web_page_preview: true }); if (r && (r.ok || /not modified/i.test(String(r.description || "")))) return r; }
+  return tgApi(env, "sendMessage", { chat_id: chat, text, reply_markup: kb, disable_web_page_preview: true });
+}
+async function shopText(env) {
+  const ops = await getOps(env), st = await getJSON(env.DATA, "status"), now = Date.now();
+  const ov = st && st.state && st.expires > now ? st.state : "";
+  const bis = ov ? " (bis " + new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", weekday: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(st.expires)) + ")" : "";
+  return { ops, ov, text: "🏪 Laden: " + (ov === "open" ? "von Hand GEÖFFNET" + bis : ov === "closed" ? "von Hand GESCHLOSSEN" + bis : "automatisch (normale Zeiten + Eventtage)") + "\n🛵 Lieferung: " + (ops.delOff ? "PAUSIERT" : "an") + "\n⏱ Wartezeit: " + (ops.wait ? ops.wait + " Minuten" : "normal") + "\n⛔ Ausverkauft: " + ((ops.out || []).join(", ") || "nichts") };
+}
+async function mainMenu(env, chat, isOwn, msgId) {
+  const s = await shopText(env);
+  const kb = [
+    [{ text: "🏪 Laden & Lieferung", callback_data: "m:shop" }],
+    [{ text: "🥫 Ausverkauft / wieder da", callback_data: "m:out" }, { text: "⏱ Wartezeit", callback_data: "m:wait" }],
+    [{ text: "🧾 Bestellungen & Rechnungen", callback_data: "m:ord" }, { text: "🔍 Website prüfen", callback_data: "m:chk" }],
+  ];
+  if (isOwn) kb.push([{ text: "🧠 Claude fragen", callback_data: "m:ask" }, { text: "🔐 Zugangsdaten", callback_data: "m:acc" }]);
+  kb.push([{ text: "❓ Alle Befehle", callback_data: "m:help" }]);
+  if (!msgId && !(await env.DATA.get("kb:" + chat))) {
+    await tgApi(env, "sendMessage", { chat_id: chat, text: "👇 Unten ist jetzt der Knopf „🏠 Menü“ – damit kommst du jederzeit hierher.", reply_markup: { keyboard: [[{ text: "🏠 Menü" }]], resize_keyboard: true, is_persistent: true } });
+    await env.DATA.put("kb:" + chat, "1");
+    await tgApi(env, "setMyCommands", { commands: [{ command: "start", description: "Hauptmenü mit allen Funktionen" }, { command: "help", description: "Alle Befehle" }] });
+  }
+  return tgShow(env, chat, msgId, "🍕 Hauptmenü – Pizza & Baguettehaus\n\n" + s.text + "\n\nWas möchtest du tun?", { inline_keyboard: kb });
+}
+async function menuAction(env, chat, isOwn, p, msgId) {
+  const kv = env.DATA, a = p[0];
+  const saveOps = (o) => setJSON(kv, "ops", o);
+  if (a === "home") return mainMenu(env, chat, isOwn, msgId);
+  if (a === "st" || a === "del" || a === "shop") {
+    if (a === "st") { if (p[1] === "open" || p[1] === "closed") await setJSON(kv, "status", { state: p[1], set: Date.now(), expires: Date.now() + GUELTIG_MS }); else if (p[1] === "auto") await kv.delete("status"); }
+    if (a === "del") { const o = await getOps(env); o.delOff = p[1] === "off"; await saveOps(o); }
+    const s = await shopText(env);
+    return tgShow(env, chat, msgId, s.text + "\n\nLaden auf der Website:\n• Geöffnet/Geschlossen gilt bis zu 16 Stunden, danach wieder automatisch.", { inline_keyboard: [
+      [{ text: (s.ov === "open" ? "✔️ " : "") + "🟢 Jetzt geöffnet", callback_data: "m:st:open" }, { text: (s.ov === "closed" ? "✔️ " : "") + "🔴 Jetzt geschlossen", callback_data: "m:st:closed" }],
+      [{ text: (!s.ov ? "✔️ " : "") + "🕒 Automatisch (normale Zeiten)", callback_data: "m:st:auto" }],
+      [s.ops.delOff ? { text: "🛵 Lieferung wieder AN", callback_data: "m:del:on" } : { text: "🛵 Lieferung PAUSIEREN", callback_data: "m:del:off" }],
+      BACK] });
+  }
+  if (a === "wait" || a === "w") {
+    if (a === "w") { const o = await getOps(env); const n = Number(p[1]); if (n >= 10 && n <= 180) o.wait = n; else delete o.wait; await saveOps(o); }
+    const o = await getOps(env), b = (n) => ({ text: (o.wait === n ? "✔️ " : "") + n + " Min", callback_data: "m:w:" + n });
+    return tgShow(env, chat, msgId, "⏱ Wartezeit (Zubereitung): " + (o.wait ? o.wait + " Minuten" : "normal") + "\n\nKunden sehen die Wartezeit auf der Website und in der Lieferzeit-Mail.", { inline_keyboard: [[b(20), b(30), b(45)], [b(60), b(75), b(90)], [{ text: (!o.wait ? "✔️ " : "") + "Normal", callback_data: "m:w:0" }], BACK] });
+  }
+  if (a === "out" || a === "o") {
+    let menu = null;
+    try { menu = await (await env.ASSETS.fetch(new URL("/menu.json", "https://pizzeria-koenigspalast.de"))).json(); } catch (e) {}
+    const tops = ((menu && menu.TOPS) || []).map((t) => t[0]);
+    const o = await getOps(env); o.out = o.out || [];
+    if (a === "o") {
+      if (p[1] === "all") o.out = [];
+      else { const name = tops[Number(p[1])]; if (name) { const t = name.toLowerCase(); o.out = o.out.includes(t) ? o.out.filter((x) => x !== t) : [...o.out, t].slice(0, 30); } }
+      await saveOps(o);
+    }
+    const rows = [];
+    for (let i = 0; i < tops.length; i += 2) rows.push(tops.slice(i, i + 2).map((n, j) => ({ text: (o.out.includes(n.toLowerCase()) ? "⛔ " : "✅ ") + n, callback_data: "m:o:" + (i + j) })));
+    rows.push([{ text: "✅ Alles wieder verfügbar", callback_data: "m:o:all" }], BACK);
+    return tgShow(env, chat, msgId, "🥫 Ausverkauft\nTippe auf eine Zutat: ✅ = verfügbar, ⛔ = ausverkauft. Alles mit dieser Zutat ist dann auf der Website nicht bestellbar.\n\nAktuell aus: " + (o.out.join(", ") || "nichts") + "\n\nGanze Gerichte (z. B. Baguette) per Nachricht: „baguette aus“ / „baguette an“.", { inline_keyboard: rows });
+  }
+  if (a === "ord") return tgShow(env, chat, msgId, "🧾 Bestellungen & Rechnungen\n\n• Neue Bestellungen kommen automatisch hier rein – mit den Knöpfen ✅ Angenommen, 🍕 Fertig und 🛵 Unterwegs. Der Kunde bekommt dazu eine E-Mail.\n• Vor-Ort-Bestellung bezahlt? Schreib die Nummer und „bezahlt“, z. B. „12 bezahlt“. Die Rechnung geht dann automatisch raus.\n• Online bezahlte Bestellungen haben schon eine Rechnung.\n• Jeden Abend um 23:30 kommt der Tagesbericht.", { inline_keyboard: [BACK] });
+  if (a === "chk") { await tgShow(env, chat, msgId, "🔍 Website wird geprüft …", { inline_keyboard: [BACK] }); const ct = await selfCheck(env, true); return tgApi(env, "sendMessage", { chat_id: chat, text: ct.slice(0, 4000), reply_markup: isOwn ? fixMarkup(env, ct) : undefined }); }
+  if (a === "help") { const t = await opsCommand(env, "hilfe"); return tgShow(env, chat, msgId, t, { inline_keyboard: [BACK] }); }
+  if (a === "ask" || a === "acc") {
+    if (!isOwn) return tgApi(env, "sendMessage", { chat_id: chat, text: lockedText(chat) });
+    if (a === "acc") return accessReply(env, chat, "menu");
+    return tgApi(env, "sendMessage", { chat_id: chat, text: ASK_PROMPT + " (einfach antworten):", reply_markup: { force_reply: true, input_field_placeholder: "z. B. Wie ändere ich einen Preis?" } });
+  }
+}
 async function accessReply(env, chat, key, msgId) {
   if (!key || key === "menu") {
     const text = "🔐 Zugänge – Pizza & Baguettehaus am Königspalast\n\nTippe auf einen Dienst, um Login-Adresse, Benutzer und Anmeldeweg zu sehen. Passwörter stehen hier absichtlich nicht – die gehören in einen Passwort-Manager.\n\n" + ACCESS.map((a) => a.i + " " + a.n + " – " + a.f).join("\n");
-    const kb = ACCESS.map((a) => [{ text: a.i + " " + a.n + " – " + a.f.split(/[,:–(]/)[0].trim(), callback_data: "acc:" + a.k }]);
+    const kb = ACCESS.map((a) => [{ text: a.i + " " + a.n + " – " + a.f.split(/[,:–(]/)[0].trim(), callback_data: "acc:" + a.k }]).concat([[{ text: "🏠 Hauptmenü", callback_data: "m:home" }]]);
     return tgApi(env, "sendMessage", { chat_id: chat, text, reply_markup: { inline_keyboard: kb } });
   }
   const a = ACCESS.find((x) => x.k === key);
@@ -1193,13 +1265,16 @@ async function tgProcess(env, ids, list) {
         if ((parts[0] === "acc" || parts[0] === "fix") && !own.includes(from)) await tgApi(env, "sendMessage", { chat_id: from, text: lockedText(from) });
         if (parts[0] === "acc" && own.includes(from)) await accessReply(env, from, parts[1], cq.message && cq.message.message_id);
         if (parts[0] === "fix" && own.includes(from)) await claudeFix(env, from, parts[1] === "demo");
+        if (parts[0] === "m" && ids.includes(from)) await menuAction(env, from, own.includes(from), parts.slice(1), cq.message && cq.message.message_id);
         if (parts[0] === "pr") { if (own.includes(from)) await prDecision(env, from, parts[1], parts[2]); else await tgApi(env, "sendMessage", { chat_id: from, text: lockedText(from) }); }
       } else if (u.message && u.message.text && ids.includes(String(u.message.chat.id))) {
         const raw = u.message.text.trim().toLowerCase();
         const pm = raw.match(/^(?:nr\.?\s*|#)?(o?\d{1,6})\s*(?:ist\s+)?bezahlt[.!]?$/) || raw.match(/^bezahlt:?\s*(?:nr\.?\s*|#)?(o?\d{1,6})[.!]?$/);
         if (pm) { await markPaid(env, pm[1].toUpperCase(), String(u.message.chat.id)); continue; }
         const mc = String(u.message.chat.id), isOwn = ownerIds(env, ids).includes(mc);
-        if (/^\/?(zugänge|zugaenge|zugang|zugangsdaten|dienste)$/.test(raw) || (raw === "/start" && isOwn)) { if (isOwn) await accessReply(env, mc, "menu"); else await tgApi(env, "sendMessage", { chat_id: mc, text: lockedText(mc) }); continue; }
+        if (u.message.reply_to_message && String(u.message.reply_to_message.text || "").startsWith(ASK_PROMPT)) { if (isOwn) await askClaude(env, mc, u.message.text.trim()); else await tgApi(env, "sendMessage", { chat_id: mc, text: lockedText(mc) }); continue; }
+        if (/^(\/start|\/menu|\/menü|start|menü|menu|🏠 menü|hauptmenü)$/.test(raw)) { await mainMenu(env, mc, isOwn); continue; }
+        if (/^\/?(zugänge|zugaenge|zugang|zugangsdaten|dienste)$/.test(raw)) { if (isOwn) await accessReply(env, mc, "menu"); else await tgApi(env, "sendMessage", { chat_id: mc, text: lockedText(mc) }); continue; }
         const fq = u.message.text.trim().match(/^\/?(?:frage|claude|ki)(?:\s*[:,-]\s*|\s+|$)([\s\S]*)$/i);
         if (fq) { if (isOwn) await askClaude(env, mc, fq[1].trim()); else await tgApi(env, "sendMessage", { chat_id: mc, text: lockedText(mc) }); continue; }
         if (/^\/?(id|chatid|meine id)$/.test(raw)) { await tgApi(env, "sendMessage", { chat_id: mc, text: "Deine Chat-ID: " + mc + (isOwn ? " (Inhaber)" : "") }); continue; }
