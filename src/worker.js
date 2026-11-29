@@ -152,6 +152,8 @@ async function checkWish(env, t, date) {
 const wishStr = (r) => (r && r.time ? (r.date ? new Intl.DateTimeFormat("de-DE", { weekday: "short", day: "2-digit", month: "2-digit", timeZone: "UTC" }).format(new Date(r.date + "T12:00:00Z")) + ", " : "") + String(r.time).replace(/\s*uhr$/i, "") + " Uhr" : "");
 // ---------- Steuerung im Laden per Telegram: Wartezeit, Lieferung pausieren, Ausverkauft ----------
 async function getOps(env) { return (await getJSON(env.DATA, "ops")) || {}; }
+const SPECIAL_OUT = { __p28: "großer Pizzateig (28 cm)", __p24: "kleiner Pizzateig (24 cm)", __bag: "Baguettes" };
+const outLabel = (t) => SPECIAL_OUT[t] || t;
 function soldOutHit(menu, cart, out) {
   if (!out || !out.length || !Array.isArray(cart)) return "";
   const hit = (s) => out.some((t) => String(s || "").toLowerCase().includes(t));
@@ -159,6 +161,9 @@ function soldOutHit(menu, cart, out) {
     const [c, i] = String((l && l.key) || "").split("|");
     const it = menu.MENU[c] && menu.MENU[c].items[Number(i)];
     if (it && hit(it[0])) return it[0];
+    const sz = String((l && l.key) || "").split("|")[2];
+    if (c === "pizza" && ((out.includes("__p24") && sz === "0") || (out.includes("__p28") && sz === "1"))) return "Pizza " + (sz === "0" ? "24" : "28") + " cm (Teig ausverkauft)";
+    if (c === "baguette" && out.includes("__bag")) return "Baguette";
     const tops = l && l.sel && Array.isArray(l.sel.tops) ? l.sel.tops : [];
     for (const tp of tops) if (hit(tp)) return tp;
   }
@@ -169,7 +174,7 @@ async function opsCommand(env, raw) {
   const ops = await getOps(env);
   const save = () => setJSON(kv, "ops", ops);
   const t = raw.replace(/\s+/g, " ").trim();
-  const status = () => "Aktueller Stand:\n⏱ Wartezeit: " + (ops.wait ? ops.wait + " Minuten" : "normal") + "\n🛵 Lieferung: " + (ops.delOff ? "PAUSIERT" : "an") + "\n⛔ Ausverkauft: " + ((ops.out || []).join(", ") || "nichts");
+  const status = () => "Aktueller Stand:\n⏱ Wartezeit: " + (ops.wait ? ops.wait + " Minuten" : "normal") + "\n🛵 Lieferung: " + (ops.delOff ? "PAUSIERT" : "an") + "\n⛔ Ausverkauft: " + ((ops.out || []).map(outLabel).join(", ") || "nichts");
   if (/^(hilfe|befehle|\/start|\/help)$/.test(t)) return "Am einfachsten: „/start“ schreiben oder unten auf „🏠 Menü“ tippen – dann geht alles per Knopf.\n\nOder per Nachricht:\n• „wartezeit 45“ – Zubereitungszeit auf 45 Minuten setzen (gilt für Lieferzeit-Mails)\n• „wartezeit normal“ – zurück auf normal\n• „lieferung aus“ / „lieferung an“ – Lieferung pausieren oder wieder an\n• „sucuk aus“ – alles mit Sucuk ausverkauft\n• „sucuk an“ – wieder verfügbar\n• „alles an“ – nichts mehr ausverkauft\n• „12 bezahlt“ – Vor-Ort-Bestellung 12 als bezahlt markieren\n• „status“ – aktueller Stand\n• „check“ – alle Funktionen der Website jetzt prüfen\n• „/start“ – Hauptmenü mit Knöpfen\n• „zugänge“ – alle Dienste und Zugänge (nur Inhaber)\n• „id“ – eigene Chat-ID anzeigen\n• „frage …“ – Claude etwas zur Website fragen, z. B. „frage Wie ändere ich einen Preis?“ (nur Inhaber-Chat)";
   if (t === "status") return status();
   let m = t.match(/^warte?zeit:? (\d{1,3})(?: ?min(?:uten)?)?$/);
@@ -1038,7 +1043,7 @@ async function shopText(env) {
   const ops = await getOps(env), st = await getJSON(env.DATA, "status"), now = Date.now();
   const ov = st && st.state && st.expires > now ? st.state : "";
   const bis = ov ? " (bis " + new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", weekday: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(st.expires)) + ")" : "";
-  return { ops, ov, text: "🏪 Laden: " + (ov === "open" ? "von Hand GEÖFFNET" + bis : ov === "closed" ? "von Hand GESCHLOSSEN" + bis : "automatisch (normale Zeiten + Eventtage)") + "\n🛵 Lieferung: " + (ops.delOff ? "PAUSIERT" : "an") + "\n⏱ Wartezeit: " + (ops.wait ? ops.wait + " Minuten" : "normal") + "\n⛔ Ausverkauft: " + ((ops.out || []).join(", ") || "nichts") };
+  return { ops, ov, text: "🏪 Laden: " + (ov === "open" ? "von Hand GEÖFFNET" + bis : ov === "closed" ? "von Hand GESCHLOSSEN" + bis : "automatisch (normale Zeiten + Eventtage)") + "\n🛵 Lieferung: " + (ops.delOff ? "PAUSIERT" : "an") + "\n⏱ Wartezeit: " + (ops.wait ? ops.wait + " Minuten" : "normal") + "\n⛔ Ausverkauft: " + ((ops.out || []).map(outLabel).join(", ") || "nichts") };
 }
 async function mainMenu(env, chat, isOwn, msgId) {
   const s = await shopText(env);
@@ -1082,13 +1087,15 @@ async function menuAction(env, chat, isOwn, p, msgId) {
     const o = await getOps(env); o.out = o.out || [];
     if (a === "o") {
       if (p[1] === "all") o.out = [];
+      else if (/^(p28|p24|bag)$/.test(p[1])) { const t = "__" + p[1]; o.out = o.out.includes(t) ? o.out.filter((x) => x !== t) : [...o.out, t]; }
       else { const name = tops[Number(p[1])]; if (name) { const t = name.toLowerCase(); o.out = o.out.includes(t) ? o.out.filter((x) => x !== t) : [...o.out, t].slice(0, 30); } }
       await saveOps(o);
     }
-    const rows = [];
+    const sp = (k, label) => ({ text: (o.out.includes("__" + k) ? "⛔ " : "✅ ") + label, callback_data: "m:o:" + k });
+    const rows = [[sp("p28", "🍕 Großer Teig (28 cm)"), sp("p24", "🍕 Kleiner Teig (24 cm)")], [sp("bag", "🥖 Baguettes")]];
     for (let i = 0; i < tops.length; i += 2) rows.push(tops.slice(i, i + 2).map((n, j) => ({ text: (o.out.includes(n.toLowerCase()) ? "⛔ " : "✅ ") + n, callback_data: "m:o:" + (i + j) })));
     rows.push([{ text: "✅ Alles wieder verfügbar", callback_data: "m:o:all" }], BACK);
-    return tgShow(env, chat, msgId, "🥫 Ausverkauft\nTippe auf eine Zutat: ✅ = verfügbar, ⛔ = ausverkauft. Alles mit dieser Zutat ist dann auf der Website nicht bestellbar.\n\nAktuell aus: " + (o.out.join(", ") || "nichts") + "\n\nGanze Gerichte (z. B. Baguette) per Nachricht: „baguette aus“ / „baguette an“.", { inline_keyboard: rows });
+    return tgShow(env, chat, msgId, "🥫 Ausverkauft\nOben: Teig und Baguettes. Darunter die Zutaten.\nAntippen schaltet um: ✅ = verfügbar, ⛔ = ausverkauft. Was aus ist, kann auf der Website nicht bestellt werden.\n\nAktuell aus: " + (o.out.map(outLabel).join(", ") || "nichts") + "\n\nEinzelne Gerichte per Nachricht, z. B. „hawaii aus“ / „hawaii an“.", { inline_keyboard: rows });
   }
   if (a === "ord") return tgShow(env, chat, msgId, "🧾 Bestellungen & Rechnungen\n\n• Neue Bestellungen kommen automatisch hier rein – mit den Knöpfen ✅ Angenommen, 🍕 Fertig und 🛵 Unterwegs. Der Kunde bekommt dazu eine E-Mail.\n• Vor-Ort-Bestellung bezahlt? Schreib die Nummer und „bezahlt“, z. B. „12 bezahlt“. Die Rechnung geht dann automatisch raus.\n• Online bezahlte Bestellungen haben schon eine Rechnung.\n• Jeden Abend um 23:30 kommt der Tagesbericht.", { inline_keyboard: [BACK] });
   if (a === "chk") { await tgShow(env, chat, msgId, "🔍 Website wird geprüft …", { inline_keyboard: [BACK] }); const ct = await selfCheck(env, true); return tgApi(env, "sendMessage", { chat_id: chat, text: ct.slice(0, 4000), reply_markup: isOwn ? fixMarkup(env, ct) : undefined }); }
