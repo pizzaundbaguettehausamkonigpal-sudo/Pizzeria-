@@ -1039,24 +1039,37 @@ async function accessReply(env, chat, key, msgId) {
   return tgApi(env, "sendMessage", { chat_id: chat, text, disable_web_page_preview: true, reply_markup: { inline_keyboard: [[{ text: "🔗 " + a.n + " öffnen", url: a.u }], [{ text: "⬅️ Alle Dienste", callback_data: "acc:menu" }]] } });
 }
 // ---------- Claude-Fehlerbehebung: startet die Claude-Aufgabe (Abo) über ihren API-Startlink ----------
+// Vorführung: sieht aus wie die echte Morgen-Warnung, ist aber als DEMO markiert
+async function demoError(env, chat) {
+  const res = [
+    { n: "Veranstaltungen (YAYLA Arena)", ok: false, d: "Keine Termine gespeichert", fix: "Veranstaltungskalender der Arena erreichbar? Hat sich die Seite der Arena geändert?" },
+    { n: "Speicher (Cloudflare KV)", ok: true, d: "ok" }, { n: "Website-Dateien", ok: true, d: "ok" }, { n: "Speisekarte und Preisberechnung", ok: true, d: "7 Kategorien" },
+    { n: "Online-Zahlung (Stripe)", ok: true, d: "ok" }, { n: "Telegram-Bot", ok: true, d: "ok" }, { n: "E-Mail-Versand (Resend)", ok: true, d: "ok" },
+  ];
+  await setJSON(env.DATA, "selfcheck_demo", { t: Date.now(), res }, { expirationTtl: 86400 });
+  const when = new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date());
+  const text = "⚠️ Website-Prüfung " + when + ": 1 Problem gefunden (🎬 DEMO – nur zur Vorführung, die Website läuft normal)\n\n❌ Veranstaltungen (YAYLA Arena)\n   Keine Termine gespeichert\n   Was tun: Veranstaltungskalender der Arena erreichbar? Hat sich die Seite der Arena geändert?\n\nIn Ordnung:\n" + res.filter((x) => x.ok).map((x) => "✅ " + x.n + " (" + x.d + ")").join("\n") + "\n\n👉 Tippe auf „Mit Claude beheben“ – Claude untersucht den Fehler und antwortet hier.";
+  const kb = env.CLAUDE_FIX_URL && env.CLAUDE_FIX_TOKEN ? { inline_keyboard: [[{ text: "🔧 Mit Claude beheben", callback_data: "fix:demo" }]] } : undefined;
+  return tgApi(env, "sendMessage", { chat_id: chat, text, reply_markup: kb });
+}
 function fixMarkup(env, text) {
   if (!env.CLAUDE_FIX_URL || !env.CLAUDE_FIX_TOKEN || !/^⚠️/.test(String(text || ""))) return undefined;
   return { inline_keyboard: [[{ text: "🔧 Mit Claude beheben", callback_data: "fix:1" }]] };
 }
-async function claudeFix(env, chat) {
+async function claudeFix(env, chat, demo) {
   const kv = env.DATA, say = (t) => tgApi(env, "sendMessage", { chat_id: chat, text: t, disable_web_page_preview: true });
   if (!env.CLAUDE_FIX_URL || !env.CLAUDE_FIX_TOKEN) return say("ℹ️ Die Claude-Fehlerbehebung ist noch nicht eingerichtet (CLAUDE_FIX_URL / CLAUDE_FIX_TOKEN fehlen in Cloudflare).");
-  const sc = await getJSON(kv, "selfcheck");
+  const sc = await getJSON(kv, demo ? "selfcheck_demo" : "selfcheck");
   const bad = ((sc && sc.res) || []).filter((x) => !x.ok);
   if (!bad.length) return say("✅ Der letzte Check hat keine Fehler gefunden – es gibt nichts zu beheben. Schreib „check“ für einen neuen Check.");
   const last = Number(await kv.get("fixlast")) || 0;
-  if (Date.now() - last < 15 * 60000) return say("⏳ Claude wurde vor weniger als 15 Minuten schon gestartet. Bitte das Ergebnis abwarten.");
+  if (!demo && Date.now() - last < 15 * 60000) return say("⏳ Claude wurde vor weniger als 15 Minuten schon gestartet. Bitte das Ergebnis abwarten.");
   const when = new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(sc.t));
   const rid = await newReplyId(env, chat, "fix");
-  const text = ("ART: FEHLERBERICHT\nRÜCKMELDE-ID: " + rid + "\n\nSelbsttest der Website pizzeria-koenigspalast.de vom " + when + " (Europe/Berlin).\n\nFEHLER:\n" + bad.map((x) => "- " + x.n + ": " + x.d + "\n  Hinweis aus dem Selbsttest: " + x.fix).join("\n") + "\n\nIN ORDNUNG:\n" + sc.res.filter((x) => x.ok).map((x) => "- " + x.n + (x.d ? " (" + x.d + ")" : "")).join("\n")).slice(0, 8000);
+  const text = ("ART: FEHLERBERICHT\nRÜCKMELDE-ID: " + rid + (demo ? "\n\nVORFÜHRUNG (kein echter Fehler, die Website läuft): Erkläre den Inhabern kurz und verständlich, was dieser Fehler bedeuten würde, woran es liegen könnte und was du bzw. sie tun würden. Ändere nichts, lege keinen Branch und keinen Pull Request an. Beginne die Antwort mit „Vorführung:“." : "") + "\n\nSelbsttest der Website pizzeria-koenigspalast.de vom " + when + " (Europe/Berlin).\n\nFEHLER:\n" + bad.map((x) => "- " + x.n + ": " + x.d + "\n  Hinweis aus dem Selbsttest: " + x.fix).join("\n") + "\n\nIN ORDNUNG:\n" + sc.res.filter((x) => x.ok).map((x) => "- " + x.n + (x.d ? " (" + x.d + ")" : "")).join("\n")).slice(0, 8000);
   const f = await fireClaude(env, text);
   if (!f.ok) return say(f.msg);
-  await kv.put("fixlast", String(Date.now()));
+  if (!demo) await kv.put("fixlast", String(Date.now()));
   return say("🔧 Claude sucht jetzt nach der Ursache (" + bad.map((x) => x.n).join(", ") + ").\n\nDie Antwort kommt hier in Telegram, meist nach 1–5 Minuten. Lässt sich der Fehler im Code beheben, kommt zusätzlich ein Änderungsvorschlag (Pull Request) auf GitHub – online geht er erst, wenn ihr ihn freigebt.");
 }
 // Startet die Claude-Aufgabe (Abo) über ihren API-Startlink
@@ -1160,7 +1173,7 @@ async function tgProcess(env, ids, list) {
         const own = ownerIds(env, ids);
         if ((parts[0] === "acc" || parts[0] === "fix") && !own.includes(from)) await tgApi(env, "sendMessage", { chat_id: from, text: lockedText(from) });
         if (parts[0] === "acc" && own.includes(from)) await accessReply(env, from, parts[1], cq.message && cq.message.message_id);
-        if (parts[0] === "fix" && own.includes(from)) await claudeFix(env, from);
+        if (parts[0] === "fix" && own.includes(from)) await claudeFix(env, from, parts[1] === "demo");
       } else if (u.message && u.message.text && ids.includes(String(u.message.chat.id))) {
         const raw = u.message.text.trim().toLowerCase();
         const pm = raw.match(/^(?:nr\.?\s*|#)?(o?\d{1,6})\s*(?:ist\s+)?bezahlt[.!]?$/) || raw.match(/^bezahlt:?\s*(?:nr\.?\s*|#)?(o?\d{1,6})[.!]?$/);
@@ -1170,6 +1183,7 @@ async function tgProcess(env, ids, list) {
         const fq = u.message.text.trim().match(/^\/?(?:frage|claude|ki)(?:\s*[:,-]\s*|\s+|$)([\s\S]*)$/i);
         if (fq) { if (isOwn) await askClaude(env, mc, fq[1].trim()); else await tgApi(env, "sendMessage", { chat_id: mc, text: lockedText(mc) }); continue; }
         if (/^\/?(id|chatid|meine id)$/.test(raw)) { await tgApi(env, "sendMessage", { chat_id: mc, text: "Deine Chat-ID: " + mc + (isOwn ? " (Inhaber)" : "") }); continue; }
+        if (/^(demo ?fehler|demofehler|probefehler|testfehler)$/.test(raw)) { if (isOwn) await demoError(env, mc); else await tgApi(env, "sendMessage", { chat_id: mc, text: lockedText(mc) }); continue; }
         if (/^(check|prüfen|pruefen|test|selbsttest)$/.test(raw)) { const ct = await selfCheck(env, true); await tgApi(env, "sendMessage", { chat_id: String(u.message.chat.id), text: ct.slice(0, 4000), reply_markup: ownerIds(env, ids).includes(String(u.message.chat.id)) ? fixMarkup(env, ct) : undefined }); continue; }
         const oc = await opsCommand(env, raw);
         if (oc) { await tgApi(env, "sendMessage", { chat_id: String(u.message.chat.id), text: oc }); continue; }
