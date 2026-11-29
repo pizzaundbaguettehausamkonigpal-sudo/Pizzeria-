@@ -1131,7 +1131,8 @@ show(1);
 (()=>{window.OPS={};let POP=[];
 const isOut=n=>{const s=String(n||"").toLowerCase();return (window.OPS.out||[]).some(t=>s.includes(t))};
 function itemName(k){try{const [c,i]=k.split("|");return MENU[c].items[+i][0]}catch(e){return ""}}
-function mark(){document.querySelectorAll("#menu .add[data-key]").forEach(b=>{const o=isOut(itemName(b.dataset.key));b.disabled=o;b.classList.toggle("so",o);const em=b.querySelector(".so-t");if(o&&!em)b.insertAdjacentHTML("beforeend",'<em class="so-t"> ausverkauft</em>');if(!o&&em)em.remove()})}
+function outKey(k){const [c,,s]=String(k||"").split("|"),o=window.OPS.out||[];if(c==="pizza"&&((o.includes("__p24")&&s==="0")||(o.includes("__p28")&&s==="1")))return true;if(c==="baguette"&&o.includes("__bag"))return true;return isOut(itemName(k))}
+function mark(){document.querySelectorAll("#menu .add[data-key]").forEach(b=>{const o=outKey(b.dataset.key);b.disabled=o;b.classList.toggle("so",o);const em=b.querySelector(".so-t");if(o&&!em)b.insertAdjacentHTML("beforeend",'<em class="so-t"> ausverkauft</em>');if(!o&&em)em.remove()})}
 function popHtml(){const ks=POP.filter(k=>{try{return !!itemOf(k)}catch(e){return false}});if(!ks.length)return "";
 return '<div class="pop" id="pop"><h3>⭐ Beliebt bei unseren Gästen</h3><div class="items">'+ks.map(k=>'<div class="it"><div><b>'+esc(lineName(k))+'</b></div><div class="buy"><button class="add" data-key="'+k+'">'+eur(basePrice(k))+'<span>＋</span></button></div></div>').join("")+'</div></div>'}
 function addPop(){const m=$("menu");if(!m)return;const o=$("pop");if(o)o.remove();const x=popHtml();if(x)m.insertAdjacentHTML("afterbegin",x)}
