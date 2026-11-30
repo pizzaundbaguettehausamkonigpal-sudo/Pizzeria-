@@ -1,0 +1,69 @@
+// Test-Hilfen: lädt src/worker.js mit nachgebauten Diensten (KV, D1, Assets, fetch) und fester Uhrzeit.
+// Es wird nie ein echter Dienst angesprochen: jede fetch-Anfrage landet im Mock und wird protokolliert.
+import fs from "node:fs";
+import { fileURLToPath } from "node:url";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+export const workerSrc = fs.readFileSync(root + "src/worker.js", "utf8");
+export const menuJson = fs.readFileSync(root + "public/menu.json", "utf8");
+
+// Alle Funktionen/Konstanten, die Tests direkt aufrufen dürfen
+const NAMES = ["checkWish", "openNow", "eventsList", "priceCart", "soldOutHit", "handleCheckout", "saveOrder", "berlinNow", "berlinDate", "berlinEpoch", "vatSplit", "addLedger", "setOrderNo", "tierFor"];
+
+/** Feste Uhrzeit: iso = Zeitpunkt mit Zeitzone, z. B. "2026-12-07T10:00:00+01:00" */
+export function fakeDate(iso) {
+  const T = new Date(iso).getTime();
+  const R = Date;
+  return class extends R {
+    constructor(...a) { if (a.length) super(...a); else super(T); }
+    static now() { return T; }
+  };
+}
+
+export function memKV(init = {}) {
+  const m = new Map(Object.entries(init).map(([k, v]) => [k, typeof v === "string" ? v : JSON.stringify(v)]));
+  return {
+    m,
+    async get(k, o) { const v = m.has(k) ? m.get(k) : null; if (v === null) return null; return o && o.type === "json" ? JSON.parse(v) : v; },
+    async put(k, v) { m.set(k, String(v)); },
+    async delete(k) { m.delete(k); },
+    async list({ prefix = "" } = {}) { return { keys: [...m.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })), list_complete: true }; },
+  };
+}
+
+/**
+ * Lädt den Worker. Rückgabe: { fns (interne Funktionen), mod (export default), env, calls (alle fetch-Aufrufe), kv }
+ * opts.now: ISO-Zeit · opts.kv: KV-Startwerte · opts.env: zusätzliche env-Werte · opts.respond(url, init): eigene Mock-Antwort
+ */
+export function loadWorker(opts = {}) {
+  const calls = [];
+  const R = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { "content-type": "application/json" } });
+  const mockFetch = async (u, init) => {
+    u = String(u);
+    calls.push({ url: u, init });
+    if (opts.respond) { const r = await opts.respond(u, init); if (r) return r; }
+    if (u.includes("api.telegram.org")) return R({ ok: true, result: { message_id: 1 } });
+    if (u.includes("api.resend.com")) return R({ id: "test" });
+    if (u.includes("api.stripe.com")) return R({ id: "cs_test", url: "https://checkout.stripe.test/cs_test" });
+    if (u.includes("routes.googleapis.com")) return R({ routes: [{ distanceMeters: 1500, duration: "300s" }] });
+    if (u.includes("places.googleapis.com")) return R({ places: [{ id: "x", formattedAddress: "Teststraße 1, 47803 Krefeld", addressComponents: [{ types: ["street_number"], longText: "1" }, { types: ["route"], longText: "Teststraße" }, { types: ["postal_code"], longText: "47803" }, { types: ["locality"], longText: "Krefeld" }] }] });
+    return new Response("", { status: 404 });
+  };
+  const D = opts.now ? fakeDate(opts.now) : Date;
+  const src = workerSrc.replace(/^export default/m, "const __def =").replace(/^export /gm, "") + "\nreturn { __def, " + NAMES.join(", ") + " };";
+  const out = new Function("fetch", "Date", src)(mockFetch, D);
+  const kv = memKV(opts.kv);
+  const env = {
+    DATA: kv,
+    ASSETS: { fetch: async (u) => { const p = new URL(String(u)).pathname; if (p === "/menu.json") return new Response(menuJson); if (p === "/events.json") return new Response('{"events":[]}'); return new Response("", { status: 404 }); } },
+    ...(opts.env || {}),
+  };
+  const { __def, ...fns } = out;
+  return { fns, mod: __def, env, calls, kv };
+}
+
+/** API-Aufruf wie vom Browser */
+export async function api(w, path, body, ip = "1.2.3.4") {
+  const r = await w.mod.fetch(new Request("https://pizzeria-koenigspalast.de/api" + path, { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": ip }, body: JSON.stringify(body) }), w.env);
+  return { status: r.status, body: await r.json().catch(() => ({})) };
+}

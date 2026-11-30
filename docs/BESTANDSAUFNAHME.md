@@ -1,0 +1,110 @@
+# Bestandsaufnahme und Umsetzungsplan
+
+Stand: 30.11.2026 · Grundlage: Commit `1679a07` auf `main` (src/worker.js 1.781 Zeilen, public/index.html 1.128 Zeilen)
+
+Dieses Dokument ist Schritt 1 des Upgrade-Auftrags. Es beschreibt, was es wirklich gibt, was fehlt, was riskant ist und in welcher Reihenfolge umgesetzt wird.
+
+---
+
+## 1. Welche Funktionen gibt es tatsächlich?
+
+| Bereich | Wo (Funktion) | Stand |
+|---|---|---|
+| Speisekarte, Warenkorb, 3-Schritt-Checkout | index.html | vollständig |
+| Vorbestellung bis 7 Tage | `checkWish`, index.html `slots()` | vollständig. **Sofortbestellung wurde serverseitig nicht gegen die Öffnungszeit geprüft** (behoben in P0.2) |
+| Stripe Checkout + Webhook mit Signaturprüfung | `handleCheckout`, `verifyStripe`, `handleStripeWebhook` | funktioniert, **nicht idempotent** (P0.4) |
+| Zahlung vor Ort | `handleCheckout` (vorort), `markPaid` | funktioniert. **Umsatz wird schon beim Eingang gebucht**, mit dem Bestellzeitpunkt (P0.1) |
+| WhatsApp-Anfrage | `saveOrder` | **Gesamtpreis und Liefergebühr kommen ungeprüft vom Browser** (P1.4) |
+| Kundenkonten (D1), Treuerabatt | `handleAcct`, `loyalCount` | vollständig. Der Treuezähler zählt Vor-Ort-Bestellungen schon vor der Zahlung (`pay != 'wa'`) |
+| Liefergebühr/Adresse (Google Routes/Places) | `routeKm`, `checkAddr`, `tierFor` | vollständig, ohne Zwischenspeicher (P3.4) |
+| Rechnungs-PDF + Versand | `buildInvoicePdf`, `sendInvoice` | funktioniert. Steuersatz kommt aus Kategorie + Name „milch“ (`invRate`, P1.8). Rechnungsnummer nicht gegen parallele Zugriffe geschützt (P0.4) |
+| Umsatzbuch + Monatsabrechnung | `addLedger`, `vatSplit`, `monthlyReport` | KV, 400 Tage. **Kein 8-Jahres-Archiv** (P1.9). Trinkgeld/Aufstockung als steuerfrei behandelt (P1.7) |
+| Tagesbericht, Bewertungs-Mails | `dailyReport`, `reviewMails` | Der Tages-Schlüssel wird vor dem erfolgreichen Versand gesetzt (P0.5) |
+| Telegram: Benachrichtigung + Status-Knöpfe | `notifyTelegram`, `setOrderStatus` | funktioniert, kein erneuter Versuch bei Ausfall (P0.5) |
+| Telegram: Hauptmenü, Rechte, Webhook | `mainMenu`, `menuAction`, `tgWebhook`, `ownerIds` | vollständig |
+| Arena-Termine | `refreshEvents`, `parseEvents` | Ein leerer erfolgreicher Abruf wird nicht von einem Fehler unterschieden (P2.3) |
+| Öffnungsstatus + Rückfrage an Eventabenden | `computeStatus` (Website), `runAsk`, neu `openNow` | Regeln jetzt auch im Backend (P0.2) |
+| Selbsttest + Claude-Fehlerbehebung (PR, Freigabe, Verwerfen, Rückgängig) | `selfCheck`, `claudeFix`, `prDecision`, `claudeReply` | vollständig. Der Selbsttest prüft Erreichbarkeit statt ganzer Abläufe (P2.2) |
+| Inhaber-/Mitarbeiter-PIN | `handleApi` | PIN wird bei **jeder** Anfrage mitgeschickt, keine Sitzung, Bremse nur 1 s pro Versuch (P1.1). Mitarbeiter dürfen Preise ändern; **so gewollt** (Entscheidung vom 30.11.2026) |
+| Turnstile | `humanOk` | vollständig |
+| Speisekarte | `menu.json` **und** fest in index.html (`MENU`) | **doppelt** (P0.3) |
+| Allergene, Pfandfelder, Steuerkategorie je Artikel | – | fehlen (P1.5, P1.6, P1.8) |
+| Tests, GitHub Actions | `test/`, `.github/workflows/tests.yml` | **neu** (Paket 1) |
+
+**Externe Dienste, die wirklich genutzt werden:**
+- Cloudflare: Worker, KV, D1, Assets, Turnstile, Workers Builds
+- Stripe
+- Resend
+- Google: Routes API und Places API (New)
+- Telegram Bot API
+- yayla-arena.de (Termine werden von der Seite gelesen)
+- Claude-Routine (claude.ai)
+- GitHub
+
+`netlify/`, `netlify.toml` und die Abhängigkeit `@netlify/blobs` in `package.json` sind alt und werden nicht genutzt.
+
+## 2. Abhängigkeiten
+
+- **Bestellung:**
+  1. `checkWish` und `openNow` (Zeit)
+  2. `priceCart` (menu.json + Preise aus KV)
+  3. `soldOutHit` (Ausverkauft)
+  4. Google (nur bei Lieferung)
+  5. `setOrderNo` (KV)
+  6. `notifyTelegram`
+  7. `sendConfirm` (Resend)
+  8. `addLedger`
+  9. D1 (Kundenkonto)
+- **Online-Zahlung:** Stripe → Webhook → `o:<id>` → Rechnung, Umsatzbuch, Bestätigung, Bestellhistorie im Konto.
+- **Vor Ort:** Telegram „N bezahlt“ → `markPaid` → Rechnung → Umsatzbuch.
+- **Öffnungsstatus:** KV `status` (Status von Hand) + KV `events` + feste Zeiten.
+- **Claude:** Selbsttest/Telegram → `fireClaude` → GitHub-PR → Telegram-Knöpfe → `/api/claude-reply`.
+
+## 3. Riskante Änderungen
+
+1. **Datenformat von Bestellungen (`o:<id>`) und Umsatzbuch (`led:`):** Telegram, Rechnung, Monatsbericht und Kundenkonto lesen diese Daten. Es kommen nur Felder dazu, alte bleiben lesbar.
+2. **Nummernvergabe:** Die Umstellung auf D1 muss nahtlos bei der aktuellen Nummer weiterzählen.
+3. **Speisekarte aus einer Quelle:** Die Schlüssel `kategorie|index|größe` stecken in Warenkörben, Kundenkonten („Nochmal bestellen“) und KV-Preisen. Die Reihenfolge der Artikel darf sich nicht verschieben.
+4. **Anmeldung (PIN → Sitzung):** Der Inhaberbereich der Website muss gleichzeitig umgestellt werden.
+5. **Öffnungsprüfung im Backend:** Ein Fehler hier würde alle Sofortbestellungen blockieren. Deshalb ist sie durch Tests abgesichert.
+6. **Steuer (Trinkgeld/Aufstockung):** ändert Rechnungen und Monatsbericht. Wird erst nach Klärung mit dem Steuerberater umgestellt.
+
+## 4. Arbeitsweise
+
+- Jede Aufgabe kommt auf einen **eigenen Branch** mit **Pull Request**, nie direkt auf `main`. Online geht nur, was freigegeben und gemergt ist.
+- Jede Änderung bekommt **automatische Tests** (`npm test`, Node-Testläufer, nachgebaute Dienste). Es gibt keine echten Zahlungen, Mails oder Bestellungen.
+- Was nicht geklärt ist (Recht, Steuer, Allergene, Pfand), wird **technisch vorbereitet und dokumentiert, aber nie erfunden**.
+
+## 5. Entscheidungen der Inhaber (30.11.2026)
+
+- Vor-Ort-Zahlung im Bot mit Knöpfen **„💶 Bar bezahlt“ / „💳 Karte bezahlt“**. „N bezahlt“ als Text bleibt erhalten (Art unbekannt).
+- **Rechnungsarchiv in Cloudflare R2** einrichten. Die Inhaber aktivieren R2 im Cloudflare-Konto.
+- **Mitarbeiter-Rechte bleiben wie bisher:** Mitarbeiter dürfen weiter Preise ändern und den Laden öffnen/schließen. Kundenliste und Umsatz bleiben nur für Inhaber.
+
+## 6. Umsetzungsplan (Reihenfolge)
+
+| # | Paket | Inhalt | Status |
+|---|---|---|---|
+| 1 | Test-Grundlage (P3.2 Teil 1) | Node-Tests mit nachgebauten Diensten + GitHub Action | **erledigt** |
+| 2 | P0.2 Öffnungsprüfung im Backend | `openNow()`, Sofortbestellung nur wenn geöffnet | **erledigt** |
+| 3 | P0.1 Umsatzbuch nur nach Zahlung | Zahlungsstatus, Zahlzeitpunkt, bar/Karte, offene Posten | offen |
+| 4 | P0.4 Idempotenz + Nummern in D1 | Stripe-Event-IDs, Betrag/Währung prüfen, atomare Zähler | offen |
+| 5 | P0.5 Versand-Warteschlange | Outbox in D1, Wiederholung per Cron, „Rechnung erneut senden“ im Bot | offen |
+| 6 | P1.2 + P1.3 + P1.4 | XSS (Events, Anmerkungen), Tracking-Token, WhatsApp-Anfragen serverseitig rechnen | offen |
+| 7 | P1.1 Anmeldung | Sitzungen, Sperre bei Fehlversuchen, Rollen wie bisher | offen |
+| 8 | P0.3 Speisekarte aus einer Quelle | Website lädt menu.json, Validierung, Cent-Beträge | offen |
+| 9 | P1.5–P1.8 | Felder für Allergene, Pfand, Steuerkategorie; Trinkgeld/Aufstockung | offen, braucht Daten der Inhaber |
+| 10 | P1.9 Rechnungsarchiv (R2) | Archiv, Stornoprozess | offen, braucht R2-Aktivierung |
+| 11 | P2.1–P2.4 | Demo-Modus nur bewusst, besserer Selbsttest, robustere Termine, Anleitung externe Überwachung | offen |
+| 12 | P2.5, P2.6 | Handy-Ansicht, Barrierefreiheit | offen |
+| 13 | P3.1, P3.3, P3.4 | Modularisierung, Testumgebung, Kostenübersicht | offen |
+| 14 | Abschluss | Abschlussdokumentation + Anleitung für die Inhaberin | offen |
+
+## 7. Was die Inhaber bestätigen müssen (wird in `docs/LEGAL_REVIEW.md` geführt)
+
+- Allergene und Zusatzstoffe je Gericht (aus Rezepturen und Lieferantenangaben)
+- Pfandbeträge je Getränk
+- Steuerliche Behandlung von Trinkgeld und Mindestbestellwert-Aufstockung (Steuerberater)
+- Steuerkategorie je Artikel (Speisen/Getränke, Sonderfälle wie Milchgetränke)
+- Impressum und Datenschutz (DDG, Auftragsverarbeiter, Löschfristen)
+- E-Rechnung bei Geschäftskunden
