@@ -18,7 +18,7 @@ Dieses Dokument ist Schritt 1 des Upgrade-Auftrags. Es beschreibt, was es wirkli
 | Kundenkonten (D1), Treuerabatt | `handleAcct`, `loyalCount` | vollständig. Der Treuezähler zählt Vor-Ort-Bestellungen schon vor der Zahlung (`pay != 'wa'`) |
 | Liefergebühr/Adresse (Google Routes/Places) | `routeKm`, `checkAddr`, `tierFor` | vollständig, ohne Zwischenspeicher (P3.4) |
 | Rechnungs-PDF + Versand | `buildInvoicePdf`, `sendInvoice` | funktioniert. Steuersatz: gepflegter Wert je Artikel (`INFO.vat`), sonst Kategorie + Name „milch“ (`invRate`). Rechnungs- und Bestellnummern kommen aus einem atomaren Zähler in D1 (Paket 4) |
-| Umsatzbuch + Monatsabrechnung | `addLedger`, `vatSplit`, `monthlyReport` | KV, 400 Tage. **Kein 8-Jahres-Archiv** (P1.9). Trinkgeld/Aufstockung als steuerfrei behandelt (P1.7) |
+| Umsatzbuch + Monatsabrechnung | `addLedger`, `vatSplit`, `monthlyReport` | KV, 400 Tage. Rechnungen (PDF + Daten) zusätzlich dauerhaft in R2 `pizzeria-rechnungen` (EU), nie überschrieben; Storno per Stornorechnung S-… (Paket 10). Trinkgeld/Aufstockung als steuerfrei behandelt (P1.7) |
 | Tagesbericht, Bewertungs-Mails | `dailyReport`, `reviewMails` | Der Tagesbericht gilt erst nach erfolgreicher Zustellung als erledigt (Paket 5). Bewertungs-Mails: Tages-Schlüssel weiterhin vorab |
 | Telegram: Benachrichtigung + Status-Knöpfe | `notifyTelegram`, `setOrderStatus` | bei Ausfall automatische Wiederholung über die Versand-Warteschlange (Paket 5) |
 | Telegram: Hauptmenü, Rechte, Webhook | `mainMenu`, `menuAction`, `tgWebhook`, `ownerIds` | vollständig |
@@ -94,7 +94,7 @@ Dieses Dokument ist Schritt 1 des Upgrade-Auftrags. Es beschreibt, was es wirkli
 | 7 | P1.1 Anmeldung | Sitzungen, Sperre bei Fehlversuchen, Rollen wie bisher | **erledigt** (PR) |
 | 8 | P0.3 Speisekarte aus einer Quelle | Website lädt menu.json, Validierung, Cent-Beträge | **erledigt** (PR) |
 | 9 | P1.5–P1.8 | Felder für Allergene, Pfand, Steuerkategorie; Trinkgeld/Aufstockung | **technisch erledigt** (PR); Daten der Inhaber offen, siehe `docs/LEGAL_REVIEW.md` |
-| 10 | P1.9 Rechnungsarchiv (R2) | Archiv, Stornoprozess | offen, braucht R2-Aktivierung |
+| 10 | P1.9 Rechnungsarchiv (R2) | Archiv, Stornoprozess | **erledigt** (PR); R2 aktiviert am 30.11.2026, Bucket `pizzeria-rechnungen` (EU) |
 | 11 | P2.1–P2.4 | Demo-Modus nur bewusst, besserer Selbsttest, robustere Termine, Anleitung externe Überwachung | offen |
 | 12 | P2.5, P2.6 | Handy-Ansicht, Barrierefreiheit | offen |
 | 13 | P3.1, P3.3, P3.4 | Modularisierung, Testumgebung, Kostenübersicht | offen |
