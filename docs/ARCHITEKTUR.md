@@ -66,4 +66,4 @@ Cloudflare baut aus `src/worker.js` und allen importierten Dateien automatisch e
 | D1 `pizzeria-kunden` | Kundenkonten, Zähler, Stripe-Ereignisse, Versand-Warteschlange | Konten: Löschung nach 2 Jahren ohne Nutzung |
 | R2 `pizzeria-rechnungen` (EU) | Rechnungen und Stornorechnungen (PDF + JSON) | dauerhaft, nie überschrieben |
 
-Alle drei liegen im Cloudflare-Konto „Abuzerkivanc31@gmail.com's Account“.
+Alle drei liegen im selben Cloudflare-Konto wie der Worker „pizzeria“ (das Website-Konto, nicht das separate Geschäftskonto von Cloudflare).

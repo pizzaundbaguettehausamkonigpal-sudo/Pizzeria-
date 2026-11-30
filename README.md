@@ -1,53 +1,32 @@
 # Pizza & Baguettehaus am Königspalast
 
-Website für das Pizza & Baguettehaus am Königspalast, Westparkstraße 102, 47803 Krefeld.
+Website mit Online-Bestellung für das Pizza & Baguettehaus am Königspalast, Westparkstraße 102, 47803 Krefeld – https://pizzeria-koenigspalast.de
 
-## Ordner
+## Für die Inhaber
 
-| Ordner / Datei | Inhalt |
-| --- | --- |
-| `public/` | Die Website: `index.html`, `impressum.html`, `datenschutz.html`, Eventtage (`events.js`, `events.json`), Bilder in `public/img/` |
-| `netlify/functions/` | `api.mjs` speichert Status, Preisumschaltung und Preise des Inhabers. `events-refresh.mjs` aktualisiert alle 6 Stunden die Eventtage der YAYLA Arena. |
-| `tools/` | Hilfsskripte für den eigenen PC: Testserver (`serve.ps1`, `serve-lan.ps1`) und Termine von Hand einlesen (`update-events.ps1`). `archiv/` enthält die alte Cloudflare-Variante. |
-| `netlify.toml` | Netlify-Einstellungen (Website liegt in `public`) |
-| `package.json` | Benötigtes Paket für die Funktionen (`@netlify/blobs`) |
+- **Alltag mit Telegram und Website:** [`docs/ANLEITUNG_INHABER.md`](docs/ANLEITUNG_INHABER.md)
+- **Was noch zu klären ist** (Allergene, Pfand, Steuerberater): [`docs/LEGAL_REVIEW.md`](docs/LEGAL_REVIEW.md)
+- **Kosten und Grenzen:** [`docs/KOSTEN.md`](docs/KOSTEN.md)
+- **Überwachung und was bei Störungen tun:** [`docs/MONITORING.md`](docs/MONITORING.md)
+- **Abschluss des Upgrades (Nov. 2026):** [`docs/ABSCHLUSS.md`](docs/ABSCHLUSS.md)
 
-## Cloudflare (Hosting)
+## Technik in Kürze
 
-Die Website läuft auf Cloudflare Workers (Konfiguration: `wrangler.toml`, Code: `src/worker.js`). Die Speisekarte für die Preisprüfung steht in `public/menu.json`.
+| Teil | Wo |
+|---|---|
+| Website (eine Seite, Speisekarte, Impressum, Datenschutz) | `public/` – Speisekarte nur in `public/menu.json` ändern, danach `npm run menu` |
+| Server (Cloudflare Worker) | `src/worker.js` (Einstieg) und `src/lib/*.js` (nach Themen) – siehe [`docs/ARCHITEKTUR.md`](docs/ARCHITEKTUR.md) |
+| Daten | Cloudflare KV (Bestellungen, Umsatzbuch), D1 (Kundenkonten, Zähler, Warteschlange), R2 (Rechnungsarchiv, EU) |
+| Einstellungen | `wrangler.toml`; geheime Werte (PINs, Schlüssel) nur als Secrets in Cloudflare |
+| Tests | `npm test` (Node, nur nachgebaute Dienste), laufen bei jedem Pull Request auf GitHub zusammen mit ESLint |
 
-Seit 28.11.2026 liegt das Repository im Geschäftskonto `pizzaundbaguettehausamkonigpal-sudo`. Jeder Commit auf `main` wird von Cloudflare Workers Builds automatisch veröffentlicht (Deploy-Befehl `npx wrangler deploy`).
+## Änderungen
 
-## Netlify einrichten (alt, nicht mehr in Benutzung)
+1. Nie direkt auf `main` arbeiten: eigener Branch, Pull Request.
+2. GitHub prüft den Pull Request automatisch (Tests, ESLint, Speisekarte).
+3. Nach dem Mergen veröffentlicht Cloudflare Workers Builds die Website automatisch (`npx wrangler deploy`).
 
-- **Umgebungsvariable `OWNER_PIN`** (als Secret, Bereich Functions): die PIN des Inhabers für den Inhaber-Login.
-- Repository mit Netlify verbinden: Branch `main`, Build command leer, Publish directory `public` (steht auch in `netlify.toml`).
-
-## Lokal ansehen
-
-```powershell
-powershell -ExecutionPolicy Bypass -File tools\serve.ps1
-```
-
-Dann `http://localhost:8080` öffnen. Ohne Netlify-Funktionen läuft der Inhaber-Login im Testmodus (PIN 1234, gilt nur im eigenen Browser).
-# Pizza & Baguettehaus am Königspalast
-
-Website für das Pizza & Baguettehaus am Königspalast, Westparkstraße 102, 47803 Krefeld.
-
-## Ordner
-
-| Ordner / Datei | Inhalt |
-| --- | --- |
-| `public/` | Die Website: `index.html`, `impressum.html`, `datenschutz.html`, Eventtage (`events.js`, `events.json`), Bilder in `public/img/` |
-| `netlify/functions/` | `api.mjs` speichert Status, Preisumschaltung und Preise des Inhabers. `events-refresh.mjs` aktualisiert alle 6 Stunden die Eventtage der YAYLA Arena. |
-| `tools/` | Hilfsskripte für den eigenen PC: Testserver (`serve.ps1`, `serve-lan.ps1`) und Termine von Hand einlesen (`update-events.ps1`). `archiv/` enthält die alte Cloudflare-Variante. |
-| `netlify.toml` | Netlify-Einstellungen (Website liegt in `public`) |
-| `package.json` | Benötigtes Paket für die Funktionen (`@netlify/blobs`) |
-
-## Netlify einrichten
-
-- **Umgebungsvariable `OWNER_PIN`** (als Secret, Bereich Functions): die PIN des Inhabers für den Inhaber-Login.
-- Repository mit Netlify verbinden: Branch `main`, Build command leer, Publish directory `public` (steht auch in `netlify.toml`).
+Fehler lassen sich auch per Telegram mit „🔧 Mit Claude beheben“ melden. Claude schlägt dann eine Änderung als Pull Request vor, die erst nach Freigabe live geht.
 
 ## Lokal ansehen
 
@@ -55,4 +34,8 @@ Website für das Pizza & Baguettehaus am Königspalast, Westparkstraße 102, 478
 powershell -ExecutionPolicy Bypass -File tools\serve.ps1
 ```
 
-Dann `http://localhost:8080` öffnen. Ohne Netlify-Funktionen läuft der Inhaber-Login im Testmodus (PIN 1234, gilt nur im eigenen Browser).
+Dann `http://localhost:8080` öffnen. Lokal (oder mit `?demo=1`) läuft der Inhaberbereich im Testmodus: Änderungen gelten nur im eigenen Browser.
+
+## Alt
+
+`netlify/` und `netlify.toml` stammen aus der früheren Netlify-Version und werden nicht mehr benutzt.

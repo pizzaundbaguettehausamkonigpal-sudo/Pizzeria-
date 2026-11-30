@@ -98,7 +98,7 @@ Dieses Dokument ist Schritt 1 des Upgrade-Auftrags. Es beschreibt, was es wirkli
 | 11 | P2.1–P2.4 | Demo-Modus nur bewusst, besserer Selbsttest, robustere Termine, Anleitung externe Überwachung | **erledigt** (PR), Anleitung `docs/MONITORING.md` |
 | 12 | P2.5, P2.6 | Handy-Ansicht, Barrierefreiheit | **erledigt** (PR) |
 | 13 | P3.1, P3.3, P3.4 | Modularisierung, Testumgebung, Kostenübersicht | **erledigt** (PR): Aufbau `docs/ARCHITEKTUR.md`, Kosten `docs/KOSTEN.md`; Vorschau-Builds: Empfehlung abschalten (Entscheidung Inhaber) |
-| 14 | Abschluss | Abschlussdokumentation + Anleitung für die Inhaberin | offen |
+| 14 | Abschluss | Abschlussdokumentation + Anleitung für die Inhaberin | **erledigt** (PR): `docs/ABSCHLUSS.md`, `docs/ANLEITUNG_INHABER.md` |
 
 ## 7. Was die Inhaber bestätigen müssen (wird in `docs/LEGAL_REVIEW.md` geführt)
 
