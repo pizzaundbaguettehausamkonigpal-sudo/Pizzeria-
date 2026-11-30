@@ -455,7 +455,7 @@ async function waPricing(env, req, b, lief, addr) {
     if (!p.error) {
       out.lines = p.lines.map((x) => `${x.qty}x ${x.name} – ${eurS(x.unit * x.qty)}` + x.det.map((d) => `\n   ${d}`).join("") + (x.note ? `\n   Anmerkung: ${x.note}` : ""));
       out.total = p.sum;
-      out.items = p.lines.map((x) => ({ key: x.key, name: x.name, det: x.det, note: x.note, qty: x.qty, unit: x.unit, cat: x.cat }));
+      out.items = p.lines.map((x) => ({ key: x.key, name: x.name, det: x.det, note: x.note, qty: x.qty, unit: x.unit, cat: x.cat, vat: x.vat }));
     }
   } catch (e) { console.log("WhatsApp-Preisprüfung Fehler", String(e)); }
   if (lief) {
@@ -731,8 +731,28 @@ export function validateMenu(m) {
       }
     });
   }
+  // Zusatzangaben je Artikel (P1.5, P1.6, P1.8) – werden von den Inhabern gepflegt, nie erfunden. Fehlt ein Eintrag, gilt „keine Angabe“.
+  // INFO["kategorie|index"] = { allergens: ["A","G"], additives: "1, 2", pfand: 0.25, vat: 7 | 19 }
+  if (m.ALLERGENS !== undefined && (typeof m.ALLERGENS !== "object" || Array.isArray(m.ALLERGENS))) E.push("ALLERGENS muss ein Objekt {Kürzel: Name} sein");
+  if (m.INFO !== undefined) {
+    if (typeof m.INFO !== "object" || Array.isArray(m.INFO)) E.push("INFO muss ein Objekt sein");
+    else for (const [k, v] of Object.entries(m.INFO)) {
+      const [c, i] = k.split("|"), it = /^[a-z]+\|\d+$/.test(k) && m.MENU[c] && m.MENU[c].items[+i];
+      const w = "INFO „" + k + "“" + (it ? " (" + it[0] + ")" : "");
+      if (!it) { E.push(w + ": diesen Artikel gibt es nicht (Schlüssel kategorie|nummer)"); continue; }
+      if (!v || typeof v !== "object") { E.push(w + ": muss ein Objekt sein"); continue; }
+      for (const f of Object.keys(v)) if (!["allergens", "additives", "pfand", "vat", "checked"].includes(f)) E.push(w + ": unbekanntes Feld „" + f + "“");
+      if (v.allergens !== undefined && (!Array.isArray(v.allergens) || !v.allergens.every((a) => m.ALLERGENS && m.ALLERGENS[a]))) E.push(w + ": Allergene nur als Kürzel aus ALLERGENS, z. B. [\"A\",\"G\"] (leere Liste = keine der 14 Hauptallergene)");
+      if (v.additives !== undefined && typeof v.additives !== "string") E.push(w + ": Zusatzstoffe als Text angeben");
+      if (v.pfand !== undefined && !(typeof v.pfand === "number" && v.pfand >= 0 && v.pfand < 5 && Math.abs(Math.round(v.pfand * 100) - v.pfand * 100) < 1e-6)) E.push(w + ": Pfand in Euro, z. B. 0.25");
+      if (v.pfand !== undefined && c !== "getraenke") E.push(w + ": Pfand nur bei Getränken");
+      if (v.vat !== undefined && v.vat !== 7 && v.vat !== 19) E.push(w + ": Steuersatz nur 7 oder 19");
+    }
+  }
   return E;
 }
+// Zusatzangaben eines Artikels (oder {} wenn nichts gepflegt ist)
+const itemInfo = (menu, c, i) => (menu && menu.INFO && menu.INFO[c + "|" + i]) || {};
 // Rechnet den Warenkorb serverseitig nach (gleiche Regeln wie die Seite), damit Preise nicht verändert werden können.
 // Intern wird in Cent (ganze Zahlen) gerechnet, damit keine Rundungsfehler entstehen.
 function priceCart(menu, PR, mode, cart) {
@@ -794,7 +814,10 @@ function priceCart(menu, PR, mode, cart) {
     if (sel.noSauce === true) det.push("Keine Soße");
     if (tops.length) det.push((o.incl ? "Zutaten: " : "Extra: ") + tops.join(", "));
     if (sel.bake) det.push("Überbacken");
-    out.push({ key, name, det, note: str(l.note, 200), qty, unit, cat: c, desc: String(it[1] || "") });
+    const line = { key, name, det, note: str(l.note, 200), qty, unit, cat: c, desc: String(it[1] || "") };
+    const vat = itemInfo(menu, c, i).vat;
+    if (vat === 7 || vat === 19) line.vat = vat; // gepflegter Steuersatz je Artikel (P1.8)
+    out.push(line);
   }
   return { lines: out, sum: out.reduce((a, x) => a + Math.round(x.unit * 100) * x.qty, 0) / 100 };
 }
@@ -892,7 +915,7 @@ async function handleCheckout(b, req, env) {
   const trk = rndHex(16);
   const lines = priced.lines.map((x) => `${x.qty}x ${x.name} – ${eurS(x.unit * x.qty)}` + x.det.map((d) => `\n   ${d}`).join("") + (x.note ? `\n   Anmerkung: ${x.note}` : ""));
   if (vorOrt) {
-    const rec = { id, t: t0, name, type: lief ? "Lieferung" : "Abholung", addr, time: wt.time, date: wt.date, review: !!b.review, loyal, note: str(b.note, 500), lines, total: priced.sum, fee, km, tip, driveMin, email: mail, invEmail, billAddr, phone, items: priced.lines.map((x) => ({ key: x.key, name: x.name, det: x.det, note: x.note, qty: x.qty, unit: x.unit, cat: x.cat, desc: x.desc })), paid: false, pay: "vorort", trk };
+    const rec = { id, t: t0, name, type: lief ? "Lieferung" : "Abholung", addr, time: wt.time, date: wt.date, review: !!b.review, loyal, note: str(b.note, 500), lines, total: priced.sum, fee, km, tip, driveMin, email: mail, invEmail, billAddr, phone, items: priced.lines.map((x) => ({ key: x.key, name: x.name, det: x.det, note: x.note, qty: x.qty, unit: x.unit, cat: x.cat, desc: x.desc, vat: x.vat })), paid: false, pay: "vorort", trk };
     await setOrderNo(env, rec, false);
     await setJSON(kv, `o:${id}`, rec, { expirationTtl: ORDER_TTL_S });
     // Kein Umsatz beim Eingang: gebucht wird erst, wenn die Bestellung als bezahlt markiert ist (markPaid)
@@ -902,7 +925,7 @@ async function handleCheckout(b, req, env) {
     await saveAcctFromOrder(env, b.token, acctData, rec);
     return json({ ok: true, no: rec.no, id, trk });
   }
-  await setJSON(kv, `p:${id}`, { id, t: t0, name, type: lief ? "Lieferung" : "Abholung", addr, time: wt.time, date: wt.date, review: !!b.review, loyal, note: str(b.note, 500), lines, total: priced.sum, fee, km, tip, driveMin, email: mail, billAddr, phone, items: priced.lines.map((x) => ({ key: x.key, name: x.name, det: x.det, note: x.note, qty: x.qty, unit: x.unit, cat: x.cat, desc: x.desc })), invEmail, cid: ((await acctFromToken(env, b.token)) || {}).id || null, cart: acctData.cart, paid: false, pay: "stripe", trk }, { expirationTtl: 7200 });
+  await setJSON(kv, `p:${id}`, { id, t: t0, name, type: lief ? "Lieferung" : "Abholung", addr, time: wt.time, date: wt.date, review: !!b.review, loyal, note: str(b.note, 500), lines, total: priced.sum, fee, km, tip, driveMin, email: mail, billAddr, phone, items: priced.lines.map((x) => ({ key: x.key, name: x.name, det: x.det, note: x.note, qty: x.qty, unit: x.unit, cat: x.cat, desc: x.desc, vat: x.vat })), invEmail, cid: ((await acctFromToken(env, b.token)) || {}).id || null, cart: acctData.cart, paid: false, pay: "stripe", trk }, { expirationTtl: 7200 });
   // Stripe-Checkout-Sitzung anlegen
   const origin = new URL(req.url).origin;
   const p = new URLSearchParams();
@@ -1807,7 +1830,9 @@ function pdfBuild(pages, logo) {
   for (let i = 0; i < out.length; i++) bytes[i] = out.charCodeAt(i) & 255;
   return bytes;
 }
-const invRate = (x) => (x.cat === "getraenke" && !/milch/i.test(x.name || "") ? 19 : 7);
+// Steuersatz je Position: gepflegter Wert aus menu.json INFO (vat) hat Vorrang (P1.8).
+// Sonst bisherige Regel: Getränke 19 %, Milchgetränke und Speisen 7 % (bitte mit dem Steuerberater bestätigen, siehe docs/LEGAL_REVIEW.md).
+const invRate = (x) => (x.vat === 7 || x.vat === 19 ? x.vat : x.cat === "getraenke" && !/milch/i.test(x.name || "") ? 19 : 7);
 function buildInvoicePdf(rec, logo) {
   const money = (cents) => (cents / 100).toFixed(2).replace(".", ",") + " €";
   const dfmt = (ts) => new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date(ts));
@@ -2073,7 +2098,7 @@ async function addLedger(env, rec) {
       if (await kv.get(legacy)) { await kv.put("ledi:" + rec.id, legacy, { expirationTtl: 400 * 86400 }); return; }
     }
     const ts = rec.paidAt || rec.t;
-    const e = { id: rec.id, no: rec.no || "", t: ts, ordered: rec.t, pay: rec.paid ? "online" : "vorort", method: rec.paid ? "online" : PAY_METHODS[rec.payMethod] ? rec.payMethod : "", type: rec.type, invNo: rec.invNo || "", items: (rec.items || []).map((x) => ({ key: x.key || "", name: x.name, qty: x.qty, unit: x.unit, cat: x.cat })), fee: rec.fee || 0, tip: rec.tip || 0 };
+    const e = { id: rec.id, no: rec.no || "", t: ts, ordered: rec.t, pay: rec.paid ? "online" : "vorort", method: rec.paid ? "online" : PAY_METHODS[rec.payMethod] ? rec.payMethod : "", type: rec.type, invNo: rec.invNo || "", items: (rec.items || []).map((x) => ({ key: x.key || "", name: x.name, qty: x.qty, unit: x.unit, cat: x.cat, vat: x.vat })), fee: rec.fee || 0, tip: rec.tip || 0 };
     const key = "led:" + ymOf(ts) + ":" + rec.id;
     await setJSON(kv, key, e, { expirationTtl: 400 * 86400 });
     await kv.put("ledi:" + rec.id, key, { expirationTtl: 400 * 86400 });

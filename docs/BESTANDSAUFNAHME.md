@@ -17,7 +17,7 @@ Dieses Dokument ist Schritt 1 des Upgrade-Auftrags. Es beschreibt, was es wirkli
 | WhatsApp-Anfrage | `saveOrder` | Preise, Liefergebühr und Strecke rechnet der Server; Abweichungen werden markiert (Paket 6) |
 | Kundenkonten (D1), Treuerabatt | `handleAcct`, `loyalCount` | vollständig. Der Treuezähler zählt Vor-Ort-Bestellungen schon vor der Zahlung (`pay != 'wa'`) |
 | Liefergebühr/Adresse (Google Routes/Places) | `routeKm`, `checkAddr`, `tierFor` | vollständig, ohne Zwischenspeicher (P3.4) |
-| Rechnungs-PDF + Versand | `buildInvoicePdf`, `sendInvoice` | funktioniert. Steuersatz kommt aus Kategorie + Name „milch“ (`invRate`, P1.8). Rechnungs- und Bestellnummern kommen aus einem atomaren Zähler in D1 (Paket 4) |
+| Rechnungs-PDF + Versand | `buildInvoicePdf`, `sendInvoice` | funktioniert. Steuersatz: gepflegter Wert je Artikel (`INFO.vat`), sonst Kategorie + Name „milch“ (`invRate`). Rechnungs- und Bestellnummern kommen aus einem atomaren Zähler in D1 (Paket 4) |
 | Umsatzbuch + Monatsabrechnung | `addLedger`, `vatSplit`, `monthlyReport` | KV, 400 Tage. **Kein 8-Jahres-Archiv** (P1.9). Trinkgeld/Aufstockung als steuerfrei behandelt (P1.7) |
 | Tagesbericht, Bewertungs-Mails | `dailyReport`, `reviewMails` | Der Tagesbericht gilt erst nach erfolgreicher Zustellung als erledigt (Paket 5). Bewertungs-Mails: Tages-Schlüssel weiterhin vorab |
 | Telegram: Benachrichtigung + Status-Knöpfe | `notifyTelegram`, `setOrderStatus` | bei Ausfall automatische Wiederholung über die Versand-Warteschlange (Paket 5) |
@@ -28,7 +28,7 @@ Dieses Dokument ist Schritt 1 des Upgrade-Auftrags. Es beschreibt, was es wirkli
 | Inhaber-/Mitarbeiter-PIN | `handleApi` | PIN nur noch bei der Anmeldung, danach Sitzung (12 Std.); Sperre nach 5 Fehlversuchen je Gerät bzw. 40 insgesamt (Paket 7). Mitarbeiter dürfen Preise ändern; **so gewollt** (Entscheidung vom 30.11.2026) |
 | Turnstile | `humanOk` | vollständig |
 | Speisekarte | `public/menu.json` ist die Quelle; die Kopie in index.html wird mit `npm run menu` erzeugt, die Seite lädt menu.json beim Start nach; Prüfung `validateMenu` (Paket 8) |
-| Allergene, Pfandfelder, Steuerkategorie je Artikel | – | fehlen (P1.5, P1.6, P1.8) |
+| Allergene, Pfandfelder, Steuerkategorie je Artikel | `menu.json` → `ALLERGENS`, `INFO` | Felder, Prüfung und Anzeige vorhanden; **Daten fehlen noch** (von den Inhabern, Paket 9) |
 | Tests, GitHub Actions | `test/`, `.github/workflows/tests.yml` | **neu** (Paket 1) |
 
 **Externe Dienste, die wirklich genutzt werden:**
@@ -93,7 +93,7 @@ Dieses Dokument ist Schritt 1 des Upgrade-Auftrags. Es beschreibt, was es wirkli
 | 6 | P1.2 + P1.3 + P1.4 | XSS (Events, Anmerkungen), Tracking-Token, WhatsApp-Anfragen serverseitig rechnen | **erledigt** (PR) |
 | 7 | P1.1 Anmeldung | Sitzungen, Sperre bei Fehlversuchen, Rollen wie bisher | **erledigt** (PR) |
 | 8 | P0.3 Speisekarte aus einer Quelle | Website lädt menu.json, Validierung, Cent-Beträge | **erledigt** (PR) |
-| 9 | P1.5–P1.8 | Felder für Allergene, Pfand, Steuerkategorie; Trinkgeld/Aufstockung | offen, braucht Daten der Inhaber |
+| 9 | P1.5–P1.8 | Felder für Allergene, Pfand, Steuerkategorie; Trinkgeld/Aufstockung | **technisch erledigt** (PR); Daten der Inhaber offen, siehe `docs/LEGAL_REVIEW.md` |
 | 10 | P1.9 Rechnungsarchiv (R2) | Archiv, Stornoprozess | offen, braucht R2-Aktivierung |
 | 11 | P2.1–P2.4 | Demo-Modus nur bewusst, besserer Selbsttest, robustere Termine, Anleitung externe Überwachung | offen |
 | 12 | P2.5, P2.6 | Handy-Ansicht, Barrierefreiheit | offen |

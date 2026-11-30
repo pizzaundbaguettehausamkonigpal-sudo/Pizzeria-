@@ -26,6 +26,8 @@ export function renderBlock(m) {
     "let ADDON=" + J(m.ADDON) + ";",
     "let MENU={\n" + cats.join(",\n") + "\n};",
     "let ORDER=" + J(m.ORDER) + ";",
+    "let ALLERGENS=" + J(m.ALLERGENS || {}) + ";",
+    "let INFO=" + J(m.INFO || {}) + ";",
     END,
   ].join("\n");
 }
