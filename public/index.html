@@ -175,6 +175,22 @@ dialog.full[open]{display:block}
 @media(max-width:700px){nav ul{display:none}.hero{padding-top:50px}}
 [hidden]{display:none!important}
 .it small.info{display:block;color:var(--mute);font-size:.78rem;margin-top:2px}
+/* ===== Barrierefreiheit und Handy (Paket 12) ===== */
+:focus-visible{outline:3px solid var(--gold);outline-offset:2px;border-radius:6px}
+.skip{position:absolute;left:-9999px;top:8px;z-index:200;background:var(--gold);color:#111;padding:12px 16px;border-radius:10px;font-weight:700}
+.skip:focus{left:8px}
+.navown,.owner-open{min-height:44px}
+/* Warenkorb-Leiste: auf dem Handy nicht auf halbe Breite zusammendrücken (war ein roter Kreis über den Knöpfen) */
+#cartbar{width:max-content;max-width:calc(100vw - 24px)}
+#cartbar button{white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+@media (max-width:420px){#cartbar button{padding:14px 16px;font-size:.92rem}}
+footer a{display:inline-block;padding:10px 6px}
+dialog button{min-height:40px}
+.q button{min-width:40px;min-height:40px}
+.opts label{min-height:44px}
+.opts label small{font-size:12.5px}
+input[type=checkbox],input[type=radio]{width:20px;height:20px;accent-color:var(--gold);flex:none}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
 </style>
 <link rel="icon" href="/favicon.ico" sizes="48x48">
 <link rel="icon" type="image/png" href="/favicon.png" sizes="192x192">
@@ -188,6 +204,7 @@ dialog.full[open]{display:block}
 <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://pizzeria-koenigspalast.de/#website","url":"https://pizzeria-koenigspalast.de/","name":"Pizza & Baguettehaus am Königspalast","alternateName":["Pizza und Baguettehaus am Königspalast","Pizza & Baguettehaus am Königspalast Krefeld"],"inLanguage":"de"},{"@type":"Restaurant","@id":"https://pizzeria-koenigspalast.de/#restaurant","name":"Pizza & Baguettehaus am Königspalast","url":"https://pizzeria-koenigspalast.de/","logo":"https://pizzeria-koenigspalast.de/logo.png","image":"https://pizzeria-koenigspalast.de/logo.png","telephone":"+49 2151 4546528","servesCuisine":["Pizza","Baguette","Salate"],"address":{"@type":"PostalAddress","streetAddress":"Westparkstraße 102","postalCode":"47803","addressLocality":"Krefeld","addressCountry":"DE"}}]}</script>
 </head>
 <body>
+<a class="skip" href="#inhalt">Zum Inhalt springen</a>
 
 <nav><div class="wrap">
   <a class="logo" href="#top">Pizza & Baguettehaus <span>am Königspalast</span></a>
@@ -211,8 +228,9 @@ dialog.full[open]{display:block}
     <a class="btn wa" href="https://wa.me/491724278201?text=Hallo%2C%20habt%20ihr%20heute%20ge%C3%B6ffnet%3F">💬 WhatsApp fragen</a>
     <button class="btn ghost open-menu">🛒 Online bestellen</button>
   </div>
-  <div class="status" id="status"><div class="dot"></div><div><h3 id="st-title">Lade Status …</h3><p id="st-text"></p><a class="call" href="tel:+4921514546528" id="st-call" hidden>📞 Kurz anrufen und nachfragen</a></div></div>
+  <div class="status" id="status" aria-live="polite"><div class="dot"></div><div><h3 id="st-title">Lade Status …</h3><p id="st-text"></p><a class="call" href="tel:+4921514546528" id="st-call" hidden>📞 Kurz anrufen und nachfragen</a></div></div>
 </div></header>
+<main id="inhalt" tabindex="-1">
 
 <section id="karte" class="ctasec"><div class="wrap"><div class="ctabox">
   <div><h2>Speisekarte & Bestellung</h2><p>Pizza, Baguette, Pommes, Salate. Alle Speisen sind halal. Aussuchen, online bezahlen oder vor Ort zahlen.</p></div>
@@ -269,6 +287,7 @@ dialog.full[open]{display:block}
   </div>
 </div></section>
 
+</main>
 <footer><div class="wrap">
   <span>© <span id="yr"></span> Pizza & Baguettehaus am Königspalast, Krefeld</span>
   <span><a href="impressum.html">Impressum</a> · <a href="datenschutz.html">Datenschutz</a> · <button class="owner-open">Inhaber</button></span>
@@ -282,7 +301,7 @@ dialog.full[open]{display:block}
 <div id="cartbar"><button class="cartbtn"></button></div>
 
 <!-- Bestellansicht -->
-<dialog id="menu-dlg" class="full">
+<dialog id="menu-dlg" class="full" aria-label="Speisekarte">
   <div class="mh"><b>🍕 Speisekarte & Bestellung</b><button class="x" id="menu-close">✕ Schließen</button></div>
   <div class="mnav" id="mnav"></div>
   <div class="mbody">
@@ -292,7 +311,7 @@ dialog.full[open]{display:block}
 </dialog>
 
 <!-- Auswahl pro Gericht -->
-<dialog id="opt">
+<dialog id="opt" aria-labelledby="opt-title">
   <h3 id="opt-title"></h3>
   <div id="opt-body"></div>
   <label class="l" for="opt-note">Anmerkung (kostet nichts extra, z. B. „ohne Zwiebeln“)</label>
@@ -327,10 +346,10 @@ dialog.full[open]{display:block}
       <label><input type="radio" name="ctype" value="Abholung" checked><span>🏃 Abholung</span></label>
       <label><input type="radio" name="ctype" value="Lieferung"><span>🛵 Lieferung</span></label>
     </div>
-    <div id="c-addr-wrap" hidden><label class="l" id="c-addr-l" for="c-street">Lieferadresse *</label><div style="display:flex;gap:8px"><input type="text" id="c-street" placeholder="Straße" autocomplete="address-line1" style="flex:1;min-width:0"><input type="text" id="c-hnr" placeholder="Nr." autocomplete="off" maxlength="12" style="width:90px;flex:none"></div><div style="display:flex;gap:8px"><input type="text" id="c-plz" placeholder="PLZ" inputmode="numeric" maxlength="5" autocomplete="postal-code" style="width:110px;flex:none"><input type="text" id="c-city" placeholder="Ort" value="Krefeld" autocomplete="address-level2" style="flex:1;min-width:0"></div><div class="msg" id="addr-hint" style="margin:0 0 10px"></div><input type="hidden" id="c-addr"></div>
+    <div id="c-addr-wrap" hidden><label class="l" id="c-addr-l" for="c-street">Lieferadresse *</label><div style="display:flex;gap:8px"><input type="text" id="c-street" placeholder="Straße" autocomplete="address-line1" style="flex:1;min-width:0"><input type="text" id="c-hnr" aria-label="Hausnummer" placeholder="Nr." autocomplete="off" maxlength="12" style="width:90px;flex:none"></div><div style="display:flex;gap:8px"><input type="text" id="c-plz" aria-label="Postleitzahl" placeholder="PLZ" inputmode="numeric" maxlength="5" autocomplete="postal-code" style="width:110px;flex:none"><input type="text" id="c-city" aria-label="Ort" placeholder="Ort" value="Krefeld" autocomplete="address-level2" style="flex:1;min-width:0"></div><div class="msg" id="addr-hint" style="margin:0 0 10px"></div><input type="hidden" id="c-addr"></div>
     <div class="legal" id="f-deliv" hidden>🛵 <b>Lieferung:</b> Liefergebühr und Mindestbestellwert richten sich nach der Fahrstrecke (bis 1 km: ab 20 €, ohne Gebühr · bis 3 km: ab 25 €, 1 € · bis 5 km: ab 30 €, 2 € · darüber: ab 35 €, 3 €).</div>
     <label class="l" for="c-date">Wann möchtest du dein Essen?</label>
-    <div style="display:flex;gap:8px"><select id="c-date" style="flex:1;min-width:0"><option value="">Heute</option></select><select id="c-time" style="flex:1;min-width:0"><option value="">So schnell wie möglich</option></select></div>
+    <div style="display:flex;gap:8px"><select id="c-date" style="flex:1;min-width:0"><option value="">Heute</option></select><select id="c-time" aria-label="Uhrzeit" style="flex:1;min-width:0"><option value="">So schnell wie möglich</option></select></div>
     <p class="fine" id="c-pre" hidden style="margin:-6px 0 10px">📅 Vorbestellung: Wir bereiten alles zu deinem Termin vor.</p>
     <button class="btn ghost" id="cart-inv" type="button" style="display:flex;width:100%;justify-content:center;margin:2px 0 10px" hidden>🧾 Rechnung anfordern</button>
     <button class="lnk" id="ck-note-t" type="button">＋ Anmerkung zur Bestellung (z. B. Allergien, Wechselgeld)</button>
@@ -350,7 +369,7 @@ dialog.full[open]{display:block}
     <p class="fine">Alle Preise inkl. MwSt. (Speisen 7 %, Getränke 19 %). Bei frisch zubereiteten Speisen besteht kein Widerrufsrecht (§ 312g Abs. 2 Nr. 2 BGB). Kann deine Bestellung nicht ausgeführt werden, erstatten wir dir den Betrag. Nach dem Bestellen bekommst du eine Bestellnummer und eine Bestätigung per E-Mail. Infos zur Speicherung deiner Daten: <a href="datenschutz.html" style="text-decoration:underline">Datenschutz</a>.</p>
     <p class="fine" style="text-align:center;margin-top:4px"><button class="lnk" id="cart-send" type="button">💬 Lieber unverbindlich per WhatsApp anfragen</button></p>
   </section>
-  <div class="ck-bar"><div class="msg" id="cart-msg" style="margin:0 0 8px"></div><div class="row"><button class="btn ghost" id="ck-back" type="button" hidden>‹ Zurück</button><button class="btn primary" id="ck-next" type="button">Weiter</button></div></div>
+  <div class="ck-bar"><div class="msg" id="cart-msg" role="status" aria-live="polite" style="margin:0 0 8px"></div><div class="row"><button class="btn ghost" id="ck-back" type="button" hidden>‹ Zurück</button><button class="btn primary" id="ck-next" type="button">Weiter</button></div></div>
 </dialog>
 
 <!-- Kundenkonto -->
@@ -414,8 +433,8 @@ dialog.full[open]{display:block}
     <label class="l" for="ad-phone">Handynummer</label>
     <input type="text" id="ad-phone" inputmode="tel" autocomplete="tel">
     <label class="l" for="ad-street">Adresse</label>
-    <div class="acc-row"><input type="text" id="ad-street" placeholder="Straße" style="flex:1"><input type="text" id="ad-hnr" placeholder="Nr." style="width:90px;flex:none"></div>
-    <div class="acc-row"><input type="text" id="ad-plz" placeholder="PLZ" inputmode="numeric" maxlength="5" style="width:110px;flex:none"><input type="text" id="ad-city" placeholder="Ort" style="flex:1"></div>
+    <div class="acc-row"><input type="text" id="ad-street" placeholder="Straße" style="flex:1"><input type="text" id="ad-hnr" aria-label="Hausnummer" placeholder="Nr." style="width:90px;flex:none"></div>
+    <div class="acc-row"><input type="text" id="ad-plz" aria-label="Postleitzahl" placeholder="PLZ" inputmode="numeric" maxlength="5" style="width:110px;flex:none"><input type="text" id="ad-city" aria-label="Ort" placeholder="Ort" style="flex:1"></div>
     <div class="col"><button class="btn ghost" id="ad-save" type="button">Daten speichern</button></div>
     <h4 class="acc-h">Passwort ändern</h4>
     <label class="l" for="ap-old">Aktuelles Passwort</label>
@@ -447,7 +466,7 @@ dialog.full[open]{display:block}
   <h3>Inhaber</h3>
   <div id="owner-login">
     <p>Bitte PIN eingeben.</p>
-    <input type="password" id="pin" placeholder="PIN" autocomplete="current-password" inputmode="numeric">
+    <input type="password" id="pin" aria-label="PIN" placeholder="PIN" autocomplete="current-password" inputmode="numeric">
     <div class="col">
       <button class="btn wa" id="owner-go">Anmelden</button>
       <button class="btn ghost" id="owner-close">Schließen</button>
@@ -467,7 +486,7 @@ dialog.full[open]{display:block}
       <button class="btn ghost" id="owner-logout">Abmelden</button>
     </div>
   </div>
-  <div class="msg" id="owner-msg"></div>
+  <div class="msg" id="owner-msg" role="status" aria-live="polite"></div>
 </dialog>
 
 <dialog id="orders">
@@ -501,7 +520,7 @@ dialog.full[open]{display:block}
 <button class="btn primary" data-f="Lieferung">🛵 Lieferung</button>
 </div>
 </dialog>
-<dialog id="paid">
+<dialog id="paid" aria-labelledby="paid-t">
 <h3 id="paid-t"></h3>
 <p id="paid-p"></p>
 <div class="col"><button class="btn wa" id="paid-ok">Okay</button></div>
@@ -625,6 +644,7 @@ let INFO={};
 /* ===== PREISE (Standard + Änderungen vom Inhaber) ===== */
 let PR={},FULFIL=null;   // {schlüssel:{d:Preis Mo–Fr 07–14:30, e:Preis sonst}}
 const eur=n=>n.toFixed(2).replace(".",",")+" €";
+const RM=()=>{try{return matchMedia("(prefers-reduced-motion: reduce)").matches}catch(e){return false}};
 const esc=s=>String(s==null?"":s).replace(/&/g,"&amp;").replace(/"/g,"&quot;").replace(/'/g,"&#39;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
 /* d = Preisliste Mo–Fr 07:00–14:30 (Schulzeit), e = alle anderen Zeiten (Eventzeit). Der Inhaber kann manuell auf die jeweils andere umschalten. */
 function autoMode(n){const m=n.getHours()*60+n.getMinutes(),d=n.getDay();return(d>=1&&d<=5&&m>=7*60&&m<14*60+30)?"d":"e"}
@@ -673,7 +693,7 @@ function renderMenu(){
   }).join("");
   $("mnav").innerHTML=ORDER.map(ck=>`<button data-go="${ck}">${MENU[ck].title.replace(/ \(.*\)/,"")}</button>`).join("");
 }
-document.addEventListener("click",e=>{const g=e.target.closest("[data-go]");if(g){const el=document.getElementById("cat-"+g.dataset.go);if(el)el.scrollIntoView({behavior:"smooth",block:"start"})}});
+document.addEventListener("click",e=>{const g=e.target.closest("[data-go]");if(g){const el=document.getElementById("cat-"+g.dataset.go);if(el)el.scrollIntoView({behavior:RM()?"auto":"smooth",block:"start"})}});
 
 /* ===== ZEITEN, EVENTS, STATUS ===== */
 const HOURS={1:["07:30","15:30"],2:["07:30","15:30"],3:["07:30","15:30"],4:["07:30","15:30"],5:["07:30","15:30"],0:null,6:null};
@@ -763,7 +783,7 @@ function addLine(l){
 }
 function renderCart(){
   persist();
-  $("cart-lines").innerHTML=CART.length?CART.map((x,i)=>`<div class="cl"><div class="n">${lineName(x.key)}${summary(x).map(t=>`<small>${esc(t)}</small>`).join("")}</div><div class="p">${eur(unit(x)*x.qty)}</div><div class="q"><button data-q="-1" data-i="${i}" aria-label="weniger">−</button><b>${x.qty}</b><button data-q="1" data-i="${i}" aria-label="mehr">+</button><span style="color:var(--mute);font-size:.82rem">${eur(unit(x))} je Stück</span></div><button type="button" class="lnk nt" data-nt="${i}"${x.note?" hidden":""}>＋ Anmerkung</button><input type="text" data-note="${i}" placeholder="Anmerkung (kostet nichts extra)" value="${esc(x.note||"")}"${x.note?"":" hidden"}></div>`).join(""):`<p>Dein Warenkorb ist leer.</p>`;
+  $("cart-lines").innerHTML=CART.length?CART.map((x,i)=>`<div class="cl"><div class="n">${lineName(x.key)}${summary(x).map(t=>`<small>${esc(t)}</small>`).join("")}</div><div class="p">${eur(unit(x)*x.qty)}</div><div class="q"><button data-q="-1" data-i="${i}" aria-label="weniger">−</button><b>${x.qty}</b><button data-q="1" data-i="${i}" aria-label="mehr">+</button><span style="color:var(--mute);font-size:.82rem">${eur(unit(x))} je Stück</span></div><button type="button" class="lnk nt" data-nt="${i}"${x.note?" hidden":""}>＋ Anmerkung</button><input type="text" data-note="${i}" aria-label="Anmerkung zu diesem Gericht" placeholder="Anmerkung (kostet nichts extra)" value="${esc(x.note||"")}"${x.note?"":" hidden"}></div>`).join(""):`<p>Dein Warenkorb ist leer.</p>`;
   $("cart-total").textContent=eur(total());
   const st=computeStatus();
   $("cart-status").textContent=st.s==="closed"?"Wir haben gerade geschlossen. Du kannst trotzdem anfragen, wir antworten, sobald wir wieder da sind.":(st.s==="open"?"":"Hinweis: "+st.t+". Wir antworten so schnell wie möglich.");
@@ -898,10 +918,10 @@ $("owner-prices").onclick=()=>{
   slots().forEach(s=>{
     if(s.ck!==last){h+=`<div class="pr-h">${MENU[s.ck].title}</div>`;last=s.ck}
     const o=PR[s.k]||{};
-    h+=`<div class="pr-row"><span>${s.label}</span><input type="number" step="0.1" min="0" data-k="${s.k}" data-m="d" value="${typeof o.d==="number"?o.d:s.d}"><input type="number" step="0.1" min="0" data-k="${s.k}" data-m="e" value="${typeof o.e==="number"?o.e:s.e}"></div>`;
+    h+=`<div class="pr-row"><span>${s.label}</span><input type="number" step="0.1" min="0" data-k="${s.k}" data-m="d" aria-label="Preis Mo–Fr 07:00–14:30" value="${typeof o.d==="number"?o.d:s.d}"><input type="number" step="0.1" min="0" data-k="${s.k}" data-m="e" aria-label="Preis zu allen anderen Zeiten" value="${typeof o.e==="number"?o.e:s.e}"></div>`;
   });
   h+=`<div class="pr-h">Extras (gelten immer)</div>`;
-  Object.keys(ADDON).forEach(a=>{const o=PR["addon|"+a+"|0"];h+=`<div class="pr-row"><span>${ADDON[a].n}</span><input type="number" step="0.1" min="0" data-k="addon|${a}|0" data-m="d" value="${o&&typeof o.d==="number"?o.d:ADDON[a].p}"><span></span></div>`});
+  Object.keys(ADDON).forEach(a=>{const o=PR["addon|"+a+"|0"];h+=`<div class="pr-row"><span>${ADDON[a].n}</span><input type="number" step="0.1" min="0" data-k="addon|${a}|0" data-m="d" aria-label="Preis Mo–Fr 07:00–14:30" value="${o&&typeof o.d==="number"?o.d:ADDON[a].p}"><span></span></div>`});
   $("pr-list").innerHTML=h;dlg.close();pdlg.showModal();
 };
 $("pr-close").onclick=()=>pdlg.close();
@@ -1237,5 +1257,7 @@ bar.innerHTML='<b>Deine Bestellung '+esc(String(j.no))+':</b> '+(L[j.st||""]||L[
 window.trackOrder=(id,no,trk)=>{if(!id)return;store.set(K,{id,no,trk:trk||"",at:Date.now()});tick()};
 tick();setInterval(tick,30000);
 })();
+/* Dialoge benennen (Barrierefreiheit) */
+document.querySelectorAll("dialog").forEach(d=>{if(d.hasAttribute("aria-labelledby")||d.hasAttribute("aria-label"))return;const h=d.querySelector("h1,h2,h3,h4,[id$='-title'],[id$='-t']");if(h){if(!h.id)h.id=d.id+"-name";d.setAttribute("aria-labelledby",h.id)}else d.setAttribute("aria-label",({"menu-dlg":"Speisekarte",opt:"Auswahl",cart:"Warenkorb",fulfil:"Abholung oder Lieferung",paid:"Bestellung",owner:"Inhaberbereich"})[d.id]||"Fenster")});
 </script></body>
 </html>
