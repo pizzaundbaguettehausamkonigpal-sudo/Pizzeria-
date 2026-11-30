@@ -5,11 +5,24 @@ import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-export const workerSrc = fs.readFileSync(root + "src/worker.js", "utf8");
+// Der Server besteht aus src/worker.js (Einstieg) und den Teilen src/lib/*.js.
+// Für die Tests werden alle Teile zu einem Skript zusammengesetzt (import-Zeilen entfallen, alle Namen liegen
+// dann in einem Bereich). So lassen sich fetch und Date für jeden Test austauschen. Dass die echten Module
+// zusammenpassen, prüfen zusätzlich ESLint (keine fehlenden Importe) und der Lade-Test in modul.test.mjs.
+function buildSource() {
+  const entry = fs.readFileSync(root + "src/worker.js", "utf8");
+  const libs = [...entry.matchAll(/^import \{[^}]*\} from "\.\/lib\/([a-z]+)\.js";$/gm)].map((m) => m[1]);
+  const all = new Set(libs);
+  // auch Teile, die nur indirekt gebraucht werden
+  for (const f of fs.readdirSync(root + "src/lib")) if (f.endsWith(".js")) all.add(f.slice(0, -3));
+  const strip = (t) => t.replace(/^import \{[^}]*\} from "\.\/(?:lib\/)?[a-z]+\.js";\n/gm, "").replace(/^export \{[^}]*\} from "\.\/lib\/[a-z]+\.js";\n/gm, "");
+  return [...all].map((m) => strip(fs.readFileSync(root + "src/lib/" + m + ".js", "utf8"))).join("\n") + "\n" + strip(entry);
+}
+export const workerSrc = buildSource();
 export const menuJson = fs.readFileSync(root + "public/menu.json", "utf8");
 
 // Alle Funktionen/Konstanten, die Tests direkt aufrufen dürfen
-const NAMES = ["checkWish", "openNow", "eventsList", "priceCart", "soldOutHit", "handleCheckout", "saveOrder", "berlinNow", "berlinDate", "berlinEpoch", "vatSplit", "addLedger", "setOrderNo", "tierFor", "markPaid", "dailyReport", "monthlyReport", "tgProcess", "payGroup", "notifyTelegram", "nextSeq", "handleRefund", "refundsIn", "claimStripeEvent", "runOutbox", "queueOpen", "resendInvoice", "parseEvents", "validateMenu", "archiveInvoice", "stornoAsk", "stornoDo", "archiveInfo", "sendInvoice", "buildInvoicePdf", "refreshEvents", "selfCheck"];
+const NAMES = ["checkWish", "openNow", "eventsList", "priceCart", "soldOutHit", "handleCheckout", "saveOrder", "berlinNow", "berlinDate", "berlinEpoch", "vatSplit", "addLedger", "setOrderNo", "tierFor", "markPaid", "dailyReport", "monthlyReport", "tgProcess", "payGroup", "notifyTelegram", "nextSeq", "handleRefund", "refundsIn", "claimStripeEvent", "runOutbox", "queueOpen", "resendInvoice", "parseEvents", "validateMenu", "archiveInvoice", "stornoAsk", "stornoDo", "archiveInfo", "sendInvoice", "buildInvoicePdf", "refreshEvents", "selfCheck", "routeKm"];
 
 /** Feste Uhrzeit: iso = Zeitpunkt mit Zeitzone, z. B. "2026-12-07T10:00:00+01:00" */
 export function fakeDate(iso) {

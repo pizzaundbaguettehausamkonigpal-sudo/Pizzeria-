@@ -16,7 +16,7 @@ Dieses Dokument ist Schritt 1 des Upgrade-Auftrags. Es beschreibt, was es wirkli
 | Zahlung vor Ort | `handleCheckout` (vorort), `markPaid` | Umsatz wird erst nach Zahlung gebucht, mit Zahlzeitpunkt und Zahlart bar/Karte (P0.1, Paket 3) |
 | WhatsApp-Anfrage | `saveOrder` | Preise, Liefergebühr und Strecke rechnet der Server; Abweichungen werden markiert (Paket 6) |
 | Kundenkonten (D1), Treuerabatt | `handleAcct`, `loyalCount` | vollständig. Der Treuezähler zählt Vor-Ort-Bestellungen schon vor der Zahlung (`pay != 'wa'`) |
-| Liefergebühr/Adresse (Google Routes/Places) | `routeKm`, `checkAddr`, `tierFor` | vollständig, ohne Zwischenspeicher (P3.4) |
+| Liefergebühr/Adresse (Google Routes/Places) | `routeKm`, `checkAddr`, `tierFor` | Adressprüfung 30 Tage, Fahrstrecke 7 Tage zwischengespeichert (Paket 13) |
 | Rechnungs-PDF + Versand | `buildInvoicePdf`, `sendInvoice` | funktioniert. Steuersatz: gepflegter Wert je Artikel (`INFO.vat`), sonst Kategorie + Name „milch“ (`invRate`). Rechnungs- und Bestellnummern kommen aus einem atomaren Zähler in D1 (Paket 4) |
 | Umsatzbuch + Monatsabrechnung | `addLedger`, `vatSplit`, `monthlyReport` | KV, 400 Tage. Rechnungen (PDF + Daten) zusätzlich dauerhaft in R2 `pizzeria-rechnungen` (EU), nie überschrieben; Storno per Stornorechnung S-… (Paket 10). Trinkgeld/Aufstockung als steuerfrei behandelt (P1.7) |
 | Tagesbericht, Bewertungs-Mails | `dailyReport`, `reviewMails` | Der Tagesbericht gilt erst nach erfolgreicher Zustellung als erledigt (Paket 5). Bewertungs-Mails: Tages-Schlüssel weiterhin vorab |
@@ -97,7 +97,7 @@ Dieses Dokument ist Schritt 1 des Upgrade-Auftrags. Es beschreibt, was es wirkli
 | 10 | P1.9 Rechnungsarchiv (R2) | Archiv, Stornoprozess | **erledigt** (PR); R2 aktiviert am 30.11.2026, Bucket `pizzeria-rechnungen` (EU) |
 | 11 | P2.1–P2.4 | Demo-Modus nur bewusst, besserer Selbsttest, robustere Termine, Anleitung externe Überwachung | **erledigt** (PR), Anleitung `docs/MONITORING.md` |
 | 12 | P2.5, P2.6 | Handy-Ansicht, Barrierefreiheit | **erledigt** (PR) |
-| 13 | P3.1, P3.3, P3.4 | Modularisierung, Testumgebung, Kostenübersicht | offen |
+| 13 | P3.1, P3.3, P3.4 | Modularisierung, Testumgebung, Kostenübersicht | **erledigt** (PR): Aufbau `docs/ARCHITEKTUR.md`, Kosten `docs/KOSTEN.md`; Vorschau-Builds: Empfehlung abschalten (Entscheidung Inhaber) |
 | 14 | Abschluss | Abschlussdokumentation + Anleitung für die Inhaberin | offen |
 
 ## 7. Was die Inhaber bestätigen müssen (wird in `docs/LEGAL_REVIEW.md` geführt)
