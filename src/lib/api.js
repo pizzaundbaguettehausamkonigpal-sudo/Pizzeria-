@@ -134,7 +134,9 @@ export async function handleApi(req, env) {
     }
     if (path === "/orders/list") {
       if (!isOwner) return json({ error: "forbidden" }, 403);
-      return json({ orders: await listOrders(kv) });
+      // Standard: nur die letzten 3 Tage (die Seite lädt automatisch nach). "Ältere anzeigen": bis 30 Tage, nur auf Knopfdruck.
+      const days = Math.min(30, Math.max(1, Math.floor(Number(b.days)) || 3));
+      return json({ orders: await listOrders(kv, Date.now() - days * 86400000, days > 3 ? 300 : 100), days });
     }
     if (path === "/orders/delete") {
       if (!isOwner) return json({ error: "forbidden" }, 403);

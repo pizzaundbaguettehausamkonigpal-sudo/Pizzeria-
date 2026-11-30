@@ -100,9 +100,19 @@ export async function waPricing(env, req, b, lief, addr) {
   return out;
 }
 
-export async function listOrders(kv) {
-  const { keys } = await kv.list({ prefix: "o:", limit: 300 });
-  const all = await Promise.all(keys.map((k) => getJSON(kv, k.name)));
+// Bestellungen auflisten, neueste zuerst. Die Schlüssel heißen "o:<Zeitstempel>:<zufall>": Zeitraum und Reihenfolge
+// werden am Schlüsselnamen erkannt, gelesen werden nur die passenden Bestellungen (höchstens max).
+// Wichtig für die Tagesgrenzen von Cloudflare KV im Free-Tarif (100.000 Lesezugriffe, 1.000 Listenabfragen).
+export async function listOrders(kv, sinceMs = 0, max = 300) {
+  const names = [];
+  let cursor;
+  do {
+    const r = await kv.list({ prefix: "o:", cursor, limit: 1000 });
+    for (const k of r.keys) { const t = Number(k.name.split(":")[1]) || 0; if (t >= sinceMs) names.push([t, k.name]); }
+    cursor = r.list_complete ? null : r.cursor;
+  } while (cursor);
+  names.sort((a, b) => b[0] - a[0]);
+  const all = await Promise.all(names.slice(0, max).map(([, n]) => getJSON(kv, n)));
   return all.filter(Boolean).sort((a, b) => b.t - a.t);
 }
 
