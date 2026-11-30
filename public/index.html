@@ -509,8 +509,11 @@ dialog.full[open]{display:block}
 <script src="events.js"></script>
 <script>
 /* ===== EINSTELLUNGEN ===== */
-let STATUS_API = "";     // wird automatisch auf "/api" gesetzt, sobald der Server (Netlify-Funktion) erreichbar ist. Sonst Testmodus nur in diesem Browser.
-const DEMO_PIN = "1234"; // nur für den Testmodus ohne STATUS_API
+let STATUS_API = "";     // wird automatisch auf "/api" gesetzt, sobald der Server erreichbar ist
+// Testmodus (alles nur in diesem Browser gespeichert) NUR bewusst: Adresse mit ?demo=1 oder lokal (localhost).
+// Auf der echten Seite gibt es ohne Server keinen Testmodus mehr, damit niemand glaubt, er hätte z. B. den Laden geschlossen.
+const DEMO = /[?&]demo=1(&|$)/.test(location.search) || /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+const DEMO_PIN = "1234"; // nur für den Testmodus
 const WA_NUMBER = "491724278201";
 
 /* ===== SPEISEKARTE (automatisch aus menu.json) ===== */
@@ -797,7 +800,7 @@ $("cart-send").onclick=async()=>{
       if(!r.ok){if(w)w.close();msg.textContent=({email:"Bitte gib eine gültige E-Mail-Adresse an.",time:"Die Wunschzeit liegt außerhalb unserer Öffnungszeiten. Bitte wähle eine andere Zeit.",limit:"Zu viele Anfragen. Bitte warte kurz."})[j.error]||"Die Anfrage konnte gerade nicht gespeichert werden. Bitte versuche es nochmal.";return}
       no=j.no||null;
     }catch(e){}
-  }else{try{const l=store.get("demoOrders")||[];l.unshift({...order,id:String(Date.now()),t:Date.now()});store.set("demoOrders",l.slice(0,50))}catch(e){}}
+  }else if(DEMO){try{const l=store.get("demoOrders")||[];l.unshift({...order,id:String(Date.now()),t:Date.now()});store.set("demoOrders",l.slice(0,50))}catch(e){}}
   const text=`Hallo, ich möchte gerne bestellen (Anfrage über die Website${no?", Bestellnummer "+no:""}):\n\n${lines.join("\n")}\n\nSumme: ${eur(total())}${type==="Lieferung"&&window.ROUTE?`\nLiefergebühr: ${eur(window.ROUTE.fee)} (${String(window.ROUTE.km).replace(".",",")} km Fahrstrecke)\nGesamt: ${eur(total()+window.ROUTE.fee)}`:""}\n${type==="Lieferung"?"Lieferung an: "+addr:"Abholung"}\nName: ${name}${t?"\nWunschzeit: "+(window.wishLabel?wishLabel():t+" Uhr"):""}${n?"\nAnmerkung: "+n:""}\n\n(Unverbindliche Anfrage. Bitte um Bestätigung.)`;
   const url=`https://wa.me/${WA_NUMBER}?text=${encodeURIComponent(text)}`;
   msg.innerHTML=`${no?`Deine Bestellnummer: <b>${no}</b> (auch per E-Mail). `:""}Du wirst zu WhatsApp weitergeleitet. Dort musst du die vorbereitete Nachricht nur noch abschicken. Falls nichts passiert: <a href="${url}" target="_blank" rel="noopener" style="color:var(--gold);text-decoration:underline">hier tippen</a>.`;
@@ -821,10 +824,12 @@ async function loadPrices(){
 }
 const dlg=$("owner"),msg=$("owner-msg"),pin=$("pin");
 const post=(path,body)=>fetch(STATUS_API+path,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});
-function ownerShow(logged){$("owner-login").hidden=logged;$("owner-panel").hidden=!logged;msg.textContent="";if(logged)pmUi()}
+function ownerShow(logged){$("owner-login").hidden=logged;$("owner-panel").hidden=!logged;msg.textContent=!STATUS_API&&DEMO?"🧪 Testmodus: Änderungen gelten nur in diesem Browser, nicht auf der echten Website.":"";if(logged)pmUi()}
 document.querySelectorAll(".owner-open").forEach(b=>b.onclick=()=>{pin.value="";ownerShow(!!OPIN);dlg.showModal();if(!OPIN)pin.focus()});
+async function detectApi(){try{const r=await fetch("/api/status",{cache:"no-store"});if(r.ok&&(r.headers.get("content-type")||"").includes("json")){await r.json();STATUS_API="/api"}}catch(e){}return !!STATUS_API}
 async function login(){
   const p=pin.value.trim();if(!p)return;
+  if(!STATUS_API&&!(await detectApi())&&!DEMO){msg.textContent="Der Server ist gerade nicht erreichbar. Bitte in einer Minute erneut versuchen. Es wurde nichts geändert.";return}
   try{
     let ok,tok=p,j={};if(STATUS_API){const r=await post("/login",{pin:p});j=await r.json().catch(()=>({}));ok=r.ok&&!!j.token;if(ok){ROLE=j.role||"owner";tok=j.token}}else{ok=p===DEMO_PIN;ROLE="owner"}
     if(!ok){pin.value="";msg.textContent=j.error==="locked"?"Zu viele falsche Versuche. Bitte in "+(j.minutes||15)+" Minuten erneut versuchen.":"PIN falsch."+(j.left===1?" Noch 1 Versuch, dann 15 Minuten Pause.":"");return}
@@ -925,7 +930,7 @@ setInterval(()=>{const m=priceMode();if(m!==lastMode){lastMode=m;renderMenu();re
 fetch("/menu.json",{cache:"no-cache"}).then(r=>r.ok?r.json():null).then(j=>{if(!j||!j.MENU||!Array.isArray(j.ORDER)||!Array.isArray(j.TOPS)||!Array.isArray(j.SAUCES)||!j.ADDON)return;if(JSON.stringify([j.SAUCES,j.TOPS,j.ADDON,j.MENU,j.ORDER,j.ALLERGENS||{},j.INFO||{}])===JSON.stringify([SAUCES,TOPS,ADDON,MENU,ORDER,ALLERGENS,INFO]))return;SAUCES=j.SAUCES;TOPS=j.TOPS;ADDON=j.ADDON;MENU=j.MENU;ORDER=j.ORDER;ALLERGENS=j.ALLERGENS||{};INFO=j.INFO||{};CART=CART.filter(x=>{try{return !!itemOf(x.key)}catch(e){return false}});renderMenu();renderCart();persist()}).catch(()=>{});
 (async()=>{
   // Läuft die Netlify-Funktion? Dann gelten Status, Preise und Termine für alle Besucher.
-  try{const r=await fetch("/api/status",{cache:"no-store"});if(r.ok&&(r.headers.get("content-type")||"").includes("json")){await r.json();STATUS_API="/api"}}catch(e){}
+  await detectApi();
   let j=window.EVENTS_DATA||null;
   if(STATUS_API){try{const e=await (await fetch(STATUS_API+"/events",{cache:"no-store"})).json();if(e&&e.events&&e.events.length)j=e}catch(e){}}
   if(!j){try{j=await (await fetch("events.json",{cache:"no-store"})).json()}catch(e){}}

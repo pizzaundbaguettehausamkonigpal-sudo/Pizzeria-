@@ -1174,11 +1174,36 @@ async function adminLogout(b, env) {
   if (/^[0-9a-f]{48}$/.test(tok)) await env.DATA.delete("adm:" + (await sha256Hex(tok)));
 }
 
+// Für die externe Überwachung (z. B. UptimeRobot, siehe docs/MONITORING.md): GET /api/health
+// Antwort 200 = alles in Ordnung, 503 = etwas Wichtiges fehlt. Keine geheimen Daten, nur kurze Prüfungen (Speicher, Datenbank, Archiv,
+// Cron läuft, letzter Selbsttest). Nur lesend (keine KV-Schreibvorgänge), Ergebnis 60 Sekunden im Cloudflare-Cache.
+async function health(env) {
+  const kv = env.DATA, now = Date.now();
+  const cache = typeof caches !== "undefined" && caches.default ? caches.default : null, ck = new Request("https://pizzeria-koenigspalast.de/__health");
+  if (cache) { try { const hit = await cache.match(ck); if (hit) return hit; } catch (e) {} }
+  const c = {};
+  try { await kv.get("status"); c.speicher = "ok"; } catch (e) { c.speicher = "fehler"; }
+  try { if (env.DB) { await (await db(env)).prepare("SELECT 1").first(); c.datenbank = "ok"; } else c.datenbank = "fehlt"; } catch (e) { c.datenbank = "fehler"; }
+  try { if (env.ARCHIVE) { await env.ARCHIVE.head("selbsttest/letzter-test.txt"); c.archiv = "ok"; } else c.archiv = "fehlt"; } catch (e) { c.archiv = "fehler"; }
+  // Läuft die Zeitsteuerung? Der Cron schreibt alle 10 Minuten "cronlast".
+  const cl = Number(await kv.get("cronlast")) || 0;
+  c.zeitsteuerung = cl && now - cl < 25 * 60000 ? "ok" : "verzögert";
+  const sc = await getJSON(kv, "selfcheck");
+  const bad = sc && Array.isArray(sc.res) ? sc.res.filter((x) => !x.ok).map((x) => x.n) : [];
+  c.selbsttest = sc ? (bad.length ? bad.length + " Problem(e): " + bad.join(", ") : "ok") + " (" + new Date(sc.t).toISOString().slice(0, 16) + ")" : "noch keiner";
+  const ok = c.speicher === "ok" && c.datenbank !== "fehler" && c.archiv !== "fehler" && c.zeitsteuerung === "ok";
+  const out = { ok, t: now, pruefungen: c };
+  const res = new Response(JSON.stringify(out), { status: ok ? 200 : 503, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "max-age=60" } });
+  if (cache) { try { await cache.put(ck, res.clone()); } catch (e) {} }
+  return res;
+}
+
 async function handleApi(req, env) {
   const kv = env.DATA;
   const path = new URL(req.url).pathname.replace(/\/+$/, "").replace(/^\/api/, "");
 
   if (req.method === "GET") {
+    if (path === "/health") return health(env);
     if (path === "/status") {
       const s = (await getJSON(kv, "status")) || {};
       const m = await getJSON(kv, "pmode");
@@ -1962,7 +1987,10 @@ async function selfCheck(env, manual) {
   await step("E-Mail-Versand (Resend)", "Resend: RESEND_API_KEY gültig? Domain pizzeria-koenigspalast.de noch verifiziert (DNS-Einträge)?", async () => { if (!env.RESEND_API_KEY) throw new Error("RESEND_API_KEY fehlt"); const st = (await kv.get("mailstatus")) || ""; if (/^fehler/.test(st)) throw new Error("Letzter Mailversand fehlgeschlagen: " + st); return st ? "zuletzt " + st.split(" ")[0] : "noch kein Versand"; });
   await step("Rechnungen", "Resend und Rechnungs-PDF prüfen.", async () => { const st = (await kv.get("invstatus")) || "-"; if (/fehler|ausnahme/.test(st)) throw new Error("Letzte Rechnung: " + st); return st; });
   await step("Roboter-Prüfung (Turnstile)", "Cloudflare Turnstile: Secret TURNSTILE_SECRET richtig eingetragen (der lange Secret Key)?", async () => { if (!env.TURNSTILE_SECRET) return "ausgeschaltet"; const st = (await kv.get("tsstatus")) || "-"; if (/^(fehler|ausnahme)/.test(st) && age(st) < 2 * 86400000) throw new Error("Letzte Prüfung: " + st); return st === "-" ? "noch nicht benutzt" : st.split(" ")[0]; });
-  await step("Veranstaltungen (YAYLA Arena)", "Veranstaltungskalender der Arena erreichbar? Hat sich die Seite der Arena geändert?", async () => { let e = await getJSON(kv, "events"); if (!e || !e.updated || now - Date.parse(e.updated) > 2 * 86400000) { await refreshEvents(env); e = await getJSON(kv, "events"); } if (!e || !e.updated) throw new Error("Keine Termine gespeichert"); if (now - Date.parse(e.updated) > 2 * 86400000) throw new Error("Termine seit über 2 Tagen nicht aktualisiert"); return (e.events || []).length + " Termine"; });
+  await step("Veranstaltungen (YAYLA Arena)", "Veranstaltungskalender der Arena erreichbar? Hat sich die Seite der Arena geändert?", async () => { let e = await getJSON(kv, "events"); if (!e || !e.updated || now - Date.parse(e.updated) > 2 * 86400000) { await refreshEvents(env); e = await getJSON(kv, "events"); } if (!e || !e.updated) throw new Error("Keine Termine gespeichert"); if (now - Date.parse(e.updated) > 2 * 86400000) throw new Error("Termine seit über 2 Tagen nicht aktualisiert"); const es = (await kv.get("evstatus")) || ""; if (/^(seite-veraendert|verdaechtig-leer|nicht-erreichbar)/.test(es) && age(es) < 2 * 86400000) { const inf = (await getJSON(kv, "evinfo")) || {}; throw new Error(es.split(" ")[0] === "seite-veraendert" ? "Die Kalenderseite der Arena sieht anders aus als bisher" : es.split(" ")[0] === "verdaechtig-leer" ? "Für einen Monat fehlen plötzlich alle Termine" : "Arena-Kalender zuletzt nicht erreichbar"); } return (e.events || []).length + " Termine"; });
+  await step("Öffnungszeiten und Vorbestellung", "Code-Änderung an openNow/checkWish prüfen (npm test).", async () => { const bn = berlinNow(); let d = Date.now() + 86400000; while ([0, 6].includes(new Date(berlinEpoch(berlinDate(d), "12:00")).getUTCDay())) d += 86400000; const w = await checkWish(env, "10:00", berlinDate(d)); if (!w.ok) throw new Error("Vorbestellung für einen normalen Werktag (10:00) wird abgelehnt"); const o = await openNow(env); return "jetzt " + (o ? "geöffnet" : "geschlossen") + " (" + pad(Math.floor(bn.m / 60)) + ":" + pad(bn.m % 60) + " Uhr)"; });
+  await step("Rechnungs-PDF erzeugen", "Code-Änderung an buildInvoicePdf prüfen (npm test).", async () => { const pdf = buildInvoicePdf({ id: "selbsttest", no: "0", t: now, name: "Selbsttest", type: "Abholung", invNo: "TEST", invDate: now, paidAt: now, cashPaid: true, items: [{ name: "Testartikel", det: [], qty: 1, unit: 1, cat: "pizza" }], fee: 0, tip: 0 }, null); const head = new TextDecoder().decode(pdf.slice(0, 5)); if (head !== "%PDF-" || pdf.length < 800) throw new Error("PDF fehlerhaft"); return Math.round(pdf.length / 1024) + " KB"; });
+  await step("Rechnungsarchiv (Cloudflare R2)", "Cloudflare: R2 im Website-Konto aktiv? Bucket „pizzeria-rechnungen“ (EU) vorhanden? Bindung ARCHIVE in wrangler.toml.", async () => { if (!env.ARCHIVE) throw new Error("Archiv nicht verbunden (Bindung ARCHIVE fehlt)"); await env.ARCHIVE.put("selbsttest/letzter-test.txt", new Date(now).toISOString()); const h = await env.ARCHIVE.head("selbsttest/letzter-test.txt"); if (!h) throw new Error("Testdatei nicht lesbar"); return "erreichbar"; });
   await step("Monatsabrechnung", "Resend prüfen; die Abrechnung kommt am 1. des Monats.", async () => { const st = (await kv.get("repstatus")) || "-"; if (/fehler|ausnahme/.test(st)) throw new Error("Letzte Abrechnung: " + st); return st; });
   await step("Versand-Warteschlange", "Telegram und Resend prüfen. Rechnungen einzeln neu senden mit „rechnung NR“.", async () => { if (!env.DB) return "ohne Datenbank"; const D = await db(env); const r = await D.prepare("SELECT SUM(status = 'open') AS o, SUM(status = 'failed' AND created > ?) AS f FROM outbox").bind(now - 7 * 86400000).first(); const o = Number((r && r.o) || 0), f = Number((r && r.f) || 0); if (f) throw new Error(f + " Nachricht(en)/Rechnung(en) in den letzten 7 Tagen endgültig nicht zugestellt"); return o ? o + " Versand wird gerade wiederholt" : "alles zugestellt"; });
   const badList = res.filter((x) => !x.ok);
@@ -2266,29 +2294,54 @@ async function monthlyReport(env, forceMonth) {
   }
 }
 
+// Termine der Arena für 7 Monate holen (P2.3, robuster):
+// - Monat nicht erreichbar (Fehler/Zeitüberschreitung/HTTP-Fehler) -> die bisher gespeicherten Termine dieses Monats bleiben erhalten
+// - Seite erreichbar, aber ohne die bekannte Liste (Aufbau der Arena-Seite geändert) -> ebenso alte Termine behalten + Warnung
+// - Seite erreichbar, Liste leer, obwohl vorher Termine in dem Monat bekannt waren -> alte behalten, als „verdächtig“ melden
+// Status in KV "evstatus" (Text, für den Selbsttest) und "evinfo" (Details). Warnung per Telegram höchstens einmal am Tag.
 async function refreshEvents(env) {
-  const all = new Map();
-  const now = new Date();
+  const kv = env.DATA, now = new Date(), nowIso = now.toISOString(), today = berlinDate(now.getTime());
+  const old = (((await getJSON(kv, "events")) || {}).events || []).filter((e) => e && e.date >= today);
+  const fresh = new Map(), keep = [], info = { t: nowIso, ok: 0, fail: 0, layout: 0, empty: 0, found: 0, kept: [] };
   for (let k = 0; k < 7; k++) {
     const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + k, 1));
+    const ym = d.getUTCFullYear() + "-" + pad(d.getUTCMonth() + 1);
     const url = `https://yayla-arena.de/veranstaltungskalender/?_m=${d.getUTCMonth() + 1}&_y=${d.getUTCFullYear()}`;
+    let html = null;
     try {
-      const r = await fetch(url, { headers: { "user-agent": "Mozilla/5.0 (compatible; pizzeria-koenigspalast.de Veranstaltungskalender)", "accept-language": "de-DE,de;q=0.9" } });
-      if (!r.ok) continue;
-      for (const e of parseEvents(await r.text())) all.set(e._k, e);
+      const r = await fetch(url, { headers: { "user-agent": "Mozilla/5.0 (compatible; pizzeria-koenigspalast.de Veranstaltungskalender)", "accept-language": "de-DE,de;q=0.9" }, signal: AbortSignal.timeout ? AbortSignal.timeout(15000) : undefined });
+      if (r.ok) html = await r.text();
     } catch (e) {
       console.log("Fehler bei", url, String(e));
     }
+    const oldMonth = old.filter((e) => e.date.startsWith(ym));
+    if (html === null) { info.fail++; keep.push(...oldMonth); if (oldMonth.length) info.kept.push(ym + " (nicht erreichbar)"); continue; }
+    if (!/archive-list|veranstaltungskalender/i.test(html)) { info.layout++; keep.push(...oldMonth); if (oldMonth.length) info.kept.push(ym + " (Seite verändert)"); continue; }
+    const list = parseEvents(html);
+    info.ok++;
+    if (!list.length && oldMonth.length) { info.empty++; keep.push(...oldMonth); info.kept.push(ym + " (plötzlich leer)"); continue; }
+    info.found += list.length;
+    for (const e of list) fresh.set(e._k, e);
   }
-  const events = [...all.values()]
-    .map(({ _k, ...e }) => e)
-    .sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start));
+  const map = new Map();
+  for (const e of keep) map.set(e.date + "|" + e.title, e);
+  for (const e of fresh.values()) { const { _k, ...x } = e; map.set(x.date + "|" + x.title, x); }
+  const events = [...map.values()].sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start));
+  await setJSON(kv, "evinfo", info, { expirationTtl: 30 * 86400 });
+  const bad = info.layout > 0 || info.empty > 0 || info.ok === 0;
+  await kv.put("evstatus", (info.layout ? "seite-veraendert " : info.ok === 0 ? "nicht-erreichbar " : info.empty ? "verdaechtig-leer " : "ok ") + nowIso);
+  if (bad && !(await kv.get("evwarn"))) {
+    await kv.put("evwarn", "1", { expirationTtl: 86400 });
+    await tgAll(env, "⚠️ Arena-Termine: " + (info.layout ? "Die Kalenderseite der YAYLA Arena sieht anders aus als bisher (Aufbau geändert?)." : info.ok === 0 ? "Der Kalender der YAYLA Arena war nicht erreichbar." : "Für einen Monat fehlen plötzlich alle Termine.") + " Die bisher bekannten Termine bleiben erhalten" + (info.kept.length ? " (" + info.kept.join(", ") + ")" : "") + ". Bitte die Eventtage auf der Website kurz prüfen.");
+  }
   if (!events.length) {
     console.log("Keine Termine gefunden, alte Daten bleiben erhalten.");
-    await env.DATA.put("evstatus", "keine-termine " + new Date().toISOString());
+    if (!bad) await kv.put("evstatus", "keine-termine " + nowIso);
     return;
   }
-  await setJSON(env.DATA, "events", { updated: new Date().toISOString(), events });
+  // „updated“ nur, wenn mindestens ein Monat wirklich frisch gelesen wurde
+  if (!info.ok) return;
+  await setJSON(kv, "events", { updated: nowIso, events });
   console.log(`${events.length} Termine gespeichert.`);
 }
 
@@ -2302,6 +2355,8 @@ export default {
   },
   // Cron: "0 */6 * * *" = 00:00, 06:00, 12:00, 18:00 UTC
   async scheduled(event, env, ctx) {
+    // Herzschlag für /api/health: alle 10 Minuten (spart KV-Schreibvorgänge)
+    if (new Date().getUTCMinutes() % 10 === 0) ctx.waitUntil(env.DATA.put("cronlast", String(Date.now())).catch(() => {}));
     if (event.cron === "*/2 * * * *") ctx.waitUntil(Promise.all([runAsk(env).catch((e) => console.log("Rückfrage-Fehler", String(e))), refreshRating(env), dailyReport(env), reviewMails(env), runOutbox(env)]));
     else ctx.waitUntil(Promise.all([refreshEvents(env), monthlyReport(env), cleanupAccounts(env), computePopular(env), new Date().getUTCHours() === 6 ? selfCheck(env, false).catch((e) => console.log("Selbsttest-Fehler", String(e))) : null]));
   },
