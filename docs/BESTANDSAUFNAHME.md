@@ -25,7 +25,7 @@ Dieses Dokument ist Schritt 1 des Upgrade-Auftrags. Es beschreibt, was es wirkli
 | Arena-Termine | `refreshEvents`, `parseEvents` | Ein leerer erfolgreicher Abruf wird nicht von einem Fehler unterschieden (P2.3) |
 | Öffnungsstatus + Rückfrage an Eventabenden | `computeStatus` (Website), `runAsk`, neu `openNow` | Regeln jetzt auch im Backend (P0.2) |
 | Selbsttest + Claude-Fehlerbehebung (PR, Freigabe, Verwerfen, Rückgängig) | `selfCheck`, `claudeFix`, `prDecision`, `claudeReply` | vollständig. Der Selbsttest prüft Erreichbarkeit statt ganzer Abläufe (P2.2) |
-| Inhaber-/Mitarbeiter-PIN | `handleApi` | PIN wird bei **jeder** Anfrage mitgeschickt, keine Sitzung, Bremse nur 1 s pro Versuch (P1.1). Mitarbeiter dürfen Preise ändern; **so gewollt** (Entscheidung vom 30.11.2026) |
+| Inhaber-/Mitarbeiter-PIN | `handleApi` | PIN nur noch bei der Anmeldung, danach Sitzung (12 Std.); Sperre nach 5 Fehlversuchen je Gerät bzw. 40 insgesamt (Paket 7). Mitarbeiter dürfen Preise ändern; **so gewollt** (Entscheidung vom 30.11.2026) |
 | Turnstile | `humanOk` | vollständig |
 | Speisekarte | `menu.json` **und** fest in index.html (`MENU`) | **doppelt** (P0.3) |
 | Allergene, Pfandfelder, Steuerkategorie je Artikel | – | fehlen (P1.5, P1.6, P1.8) |
@@ -91,7 +91,7 @@ Dieses Dokument ist Schritt 1 des Upgrade-Auftrags. Es beschreibt, was es wirkli
 | 4 | P0.4 Idempotenz + Nummern in D1 | Stripe-Event-IDs, Betrag/Währung prüfen, atomare Zähler, Erstattungen | **erledigt** (PR) |
 | 5 | P0.5 Versand-Warteschlange | Outbox in D1, Wiederholung per Cron, „Rechnung erneut senden“ im Bot | **erledigt** (PR) |
 | 6 | P1.2 + P1.3 + P1.4 | XSS (Events, Anmerkungen), Tracking-Token, WhatsApp-Anfragen serverseitig rechnen | **erledigt** (PR) |
-| 7 | P1.1 Anmeldung | Sitzungen, Sperre bei Fehlversuchen, Rollen wie bisher | offen |
+| 7 | P1.1 Anmeldung | Sitzungen, Sperre bei Fehlversuchen, Rollen wie bisher | **erledigt** (PR) |
 | 8 | P0.3 Speisekarte aus einer Quelle | Website lädt menu.json, Validierung, Cent-Beträge | offen |
 | 9 | P1.5–P1.8 | Felder für Allergene, Pfand, Steuerkategorie; Trinkgeld/Aufstockung | offen, braucht Daten der Inhaber |
 | 10 | P1.9 Rechnungsarchiv (R2) | Archiv, Stornoprozess | offen, braucht R2-Aktivierung |

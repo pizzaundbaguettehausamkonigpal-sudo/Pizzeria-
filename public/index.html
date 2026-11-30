@@ -730,7 +730,9 @@ $("cart-send").onclick=async()=>{
 };
 
 /* ===== INHABER ===== */
-let OPIN="",ROLE="owner";   // die PIN wird nur nach erfolgreicher Anmeldung im Arbeitsspeicher gehalten
+let OPIN="",ROLE="owner";   // OPIN = Sitzungsschlüssel nach der Anmeldung (der PIN selbst wird nicht gespeichert)
+try{const sv=JSON.parse(sessionStorage.getItem("adm")||"null");if(sv&&sv.token&&sv.exp>Date.now()){OPIN=sv.token;ROLE=sv.role||"owner"}}catch(e){}
+const saveSess=()=>{try{if(OPIN)sessionStorage.setItem("adm",JSON.stringify({token:OPIN,role:ROLE,exp:Date.now()+12*3600e3}));else sessionStorage.removeItem("adm")}catch(e){}};
 async function loadOverride(){
   try{OVERRIDE=STATUS_API?await (await fetch(STATUS_API+"/status",{cache:"no-store"})).json():store.get("demoStatus")}catch(e){OVERRIDE=null}
   PMODE=STATUS_API?((OVERRIDE&&OVERRIDE.pmode)||null):store.get("demoPmode");
@@ -749,16 +751,16 @@ document.querySelectorAll(".owner-open").forEach(b=>b.onclick=()=>{pin.value="";
 async function login(){
   const p=pin.value.trim();if(!p)return;
   try{
-    let ok;if(STATUS_API){const r=await post("/login",{pin:p});ok=r.ok;if(ok){try{ROLE=(await r.json()).role||"owner"}catch(e){ROLE="owner"}}}else{ok=p===DEMO_PIN;ROLE="owner"}
-    if(!ok){msg.textContent="PIN falsch.";pin.value="";return}
-    OPIN=p;pin.value="";ownerShow(true);
+    let ok,tok=p,j={};if(STATUS_API){const r=await post("/login",{pin:p});j=await r.json().catch(()=>({}));ok=r.ok&&!!j.token;if(ok){ROLE=j.role||"owner";tok=j.token}}else{ok=p===DEMO_PIN;ROLE="owner"}
+    if(!ok){pin.value="";msg.textContent=j.error==="locked"?"Zu viele falsche Versuche. Bitte in "+(j.minutes||15)+" Minuten erneut versuchen.":"PIN falsch."+(j.left===1?" Noch 1 Versuch, dann 15 Minuten Pause.":"");return}
+    OPIN=tok;saveSess();pin.value="";ownerShow(true);
   }catch(e){msg.textContent="Anmeldung nicht möglich."}
 }
 $("owner-go").onclick=login;
 pin.addEventListener("keydown",e=>{if(e.key==="Enter")login()});
 $("owner-close").onclick=()=>dlg.close();
-$("owner-logout").onclick=()=>{OPIN="";ROLE="owner";dlg.close()};
-function lost(){OPIN="";ownerShow(false);msg.textContent="Bitte neu anmelden."}
+$("owner-logout").onclick=()=>{if(STATUS_API&&OPIN)post("/logout",{sess:OPIN}).catch(()=>{});OPIN="";ROLE="owner";saveSess();dlg.close()};
+function lost(){OPIN="";saveSess();ownerShow(false);msg.textContent="Bitte neu anmelden."}
 const MODE_NAME={d:"Schulzeit-Preise (Mo–Fr 07:00–14:30 Uhr)",e:"Eventzeit-Preise (alle anderen Zeiten)"};
 function pmUi(){
   const cur=priceMode(),manual=!!(PMODE&&PMODE.until>Date.now());
@@ -769,7 +771,7 @@ function pmUi(){
 async function setPmode(mode){
   const val=mode?{mode,until:nextChange()}:null;
   try{
-    if(STATUS_API){const r=await post("/status",{pin:OPIN,kind:"pmode",mode:val&&val.mode,until:val&&val.until});if(!r.ok){lost();return}}
+    if(STATUS_API){const r=await post("/status",{sess:OPIN,kind:"pmode",mode:val&&val.mode,until:val&&val.until});if(!r.ok){lost();return}}
     else{if(val)store.set("demoPmode",val);else store.del("demoPmode")}
     await loadOverride();pmUi();msg.textContent="Preise umgestellt.";
   }catch(e){msg.textContent="Fehler beim Speichern."}
@@ -779,7 +781,7 @@ $("pm-auto").onclick=()=>setPmode(null);
 dlg.querySelectorAll("[data-set]").forEach(b=>b.onclick=async()=>{
   const state=b.dataset.set;
   try{
-    if(STATUS_API){const r=await post("/status",{pin:OPIN,state});if(!r.ok){lost();return}}
+    if(STATUS_API){const r=await post("/status",{sess:OPIN,state});if(!r.ok){lost();return}}
     else{if(state==="auto")store.del("demoStatus");else store.set("demoStatus",{state,set:Date.now(),expires:Date.now()+16*3600*1000})}
     msg.textContent="Gespeichert.";await loadOverride();
   }catch(e){msg.textContent="Fehler beim Speichern."}
@@ -790,14 +792,14 @@ async function loadOrders(){
   const box=$("ord-list");$("ord-msg").textContent="";$("ord-clear").textContent="Alle löschen";
   let list=[];
   try{
-    if(STATUS_API){const r=await post("/orders/list",{pin:OPIN});if(!r.ok){odlg.close();lost();return}list=(await r.json()).orders||[]}
+    if(STATUS_API){const r=await post("/orders/list",{sess:OPIN});if(!r.ok){odlg.close();lost();return}list=(await r.json()).orders||[]}
     else list=store.get("demoOrders")||[];
   }catch(e){box.innerHTML="";$("ord-msg").textContent="Konnte die Bestellanfragen nicht laden.";return}
   box.innerHTML=list.length?list.map(o=>`<div class="ord"><div class="oh"><b>${o.no?"Nr. "+o.no+" · ":""}${esc(o.name)}</b><span>${new Date(o.t).toLocaleString("de-DE",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"})}</span></div><div class="os">${esc(o.type)}${o.addr?" · "+esc(o.addr):""}${o.time?" · Wunschzeit: "+esc(o.time):""}${o.phone?" · Tel: "+esc(o.phone):""}${o.email?" · "+esc(o.email):""}</div><pre>${esc(o.lines.join("\n"))}</pre>${o.note?`<div class="os">Anmerkung: ${esc(o.note)}</div>`:""}${o.priceNote?`<div class="os">⚠️ ${esc(o.priceNote)}</div>`:""}<div class="oh"><b>${eur((o.total||0)+(o.fee||0))}</b>${o.fee?`<span>inkl. ${eur(o.fee)} Liefergebühr</span>`:""}${o.paid?`<span>✅ online bezahlt</span>`:(o.pay==="vorort"?(o.cashPaid?`<span>✅ vor Ort bezahlt${o.payMethod==="bar"?" (bar)":o.payMethod==="karte"?" (Karte)":""}</span>`:`<span>💶 Zahlung vor Ort</span>`):"")}<button class="add" type="button" data-del="${esc(o.id)}">Löschen</button></div></div>`).join(""):"<p>Keine Bestellanfragen gespeichert.</p>";
 }
 async function delOrders(body){
   try{
-    if(STATUS_API){const r=await post("/orders/delete",{pin:OPIN,...body});if(!r.ok){odlg.close();lost();return}}
+    if(STATUS_API){const r=await post("/orders/delete",{sess:OPIN,...body});if(!r.ok){odlg.close();lost();return}}
     else{const l=store.get("demoOrders")||[];store.set("demoOrders",body.all?[]:l.filter(o=>o.id!==body.id))}
     await loadOrders();
   }catch(e){$("ord-msg").textContent="Konnte nicht löschen."}
@@ -824,7 +826,7 @@ $("owner-prices").onclick=()=>{
 };
 $("pr-close").onclick=()=>pdlg.close();
 async function savePrices(prices){
-  if(STATUS_API){const r=await post("/prices",{pin:OPIN,prices});if(!r.ok)throw new Error("pin")}
+  if(STATUS_API){const r=await post("/prices",{sess:OPIN,prices});if(!r.ok)throw new Error("pin")}
   else{if(prices&&Object.keys(prices).length)store.set("demoPrices",{prices});else store.del("demoPrices")}
 }
 $("pr-save").onclick=async()=>{
@@ -1067,14 +1069,14 @@ fetch("/api/config",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(async c
 /* Inhaber: Kundenkonten */
 const cd=$("custs");
 async function loadCusts(){$("cu-msg").textContent="";let list=[];
-try{const r=await post("/customers/list",{pin:OPIN});if(!r.ok){cd.close();lost();dlg.showModal();return}list=(await r.json()).customers||[]}catch(x){$("cu-msg").textContent="Konnte die Kundenkonten nicht laden.";return}
+try{const r=await post("/customers/list",{sess:OPIN});if(!r.ok){cd.close();lost();dlg.showModal();return}list=(await r.json()).customers||[]}catch(x){$("cu-msg").textContent="Konnte die Kundenkonten nicht laden.";return}
 const dt=t=>t?new Date(t).toLocaleDateString("de-DE",{day:"2-digit",month:"2-digit",year:"numeric"}):"–";
 $("cu-info").textContent=list.length+" Kundenkonto"+(list.length===1?"":"en")+". Nur du siehst diese Liste (Inhaber-PIN).";
 $("cu-list").innerHTML=list.length?list.map(c=>'<div class="ord"><div class="oh"><b>'+esc(c.name||"(ohne Namen)")+'</b><span>Kunde seit '+dt(c.created)+'</span></div><div class="os">'+esc(c.email)+(c.phone?" · Tel: "+esc(c.phone):"")+(c.street?" · "+esc(c.street+" "+(c.hnr||"")+", "+(c.plz||"")+" "+(c.city||"")):"")+'</div><div class="oh"><span>'+c.n+' Bestellung'+(c.n===1?"":"en")+' · '+eur(c.sum||0)+(c.last_order?' · zuletzt '+dt(c.last_order):'')+'</span><button class="add" type="button" data-cdel="'+c.id+'">Löschen</button></div></div>').join(""):"<p>Noch keine Kundenkonten.</p>"}
 $("owner-custs").onclick=()=>{dlg.close();cd.showModal();loadCusts()};
 $("cu-refresh").onclick=loadCusts;$("cu-close").onclick=()=>cd.close();
 $("cu-list").addEventListener("click",async e=>{const b=e.target.closest("[data-cdel]");if(!b)return;if(!b.dataset.sure){b.dataset.sure="1";b.textContent="Wirklich löschen?";return}
-try{const r=await post("/customers/delete",{pin:OPIN,id:+b.dataset.cdel});if(!r.ok)throw 0;loadCusts()}catch(x){$("cu-msg").textContent="Konnte das Konto nicht löschen."}});
+try{const r=await post("/customers/delete",{sess:OPIN,id:+b.dataset.cdel});if(!r.ok)throw 0;loadCusts()}catch(x){$("cu-msg").textContent="Konnte das Konto nicht löschen."}});
 const _os2=ownerShow;ownerShow=function(l){_os2(l);$("owner-custs").hidden=ROLE!=="owner"};
 })();
 </script><script>
