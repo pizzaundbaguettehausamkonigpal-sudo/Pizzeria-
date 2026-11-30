@@ -1,0 +1,17 @@
+# Automatische Tests bei jedem Pull Request und jedem Push.
+# Die Tests laufen nur mit nachgebauten Diensten: keine echten Zahlungen, Mails, Bestellungen oder Produktionsdaten.
+name: Tests
+on:
+  pull_request:
+  push:
+    branches: [main]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --check src/worker.js
+      - run: node --test "test/*.test.mjs"

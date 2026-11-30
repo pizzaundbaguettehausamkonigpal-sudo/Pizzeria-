@@ -2,6 +2,9 @@
   "name": "pizza-baguettehaus-am-koenigspalast",
   "private": true,
   "type": "module",
+  "scripts": {
+    "test": "node --test \"test/*.test.mjs\""
+  },
   "dependencies": {
     "@netlify/blobs": "latest"
   }

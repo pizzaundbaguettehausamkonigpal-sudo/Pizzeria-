@@ -141,12 +141,36 @@ async function checkWish(env, t, date) {
     if (st && st.state && st.expires > now) { if (st.state === "closed") return { error: "time" }; win.push([0, 1440]); }
   }
   const dow = new Date(date + "T12:00:00Z").getUTCDay();
-  if (dow >= 1 && dow <= 5) win.push([450, 930]);
-  let evs = ((await getJSON(env.DATA, "events")) || {}).events || [];
-  if (!evs.length) { try { evs = (await (await env.ASSETS.fetch(new URL("/events.json", "https://pizzeria-koenigspalast.de"))).json()).events || []; } catch (e) { evs = []; } }
+  if (dow >= 1 && dow <= 5) win.push([REG_OPEN_M, REG_CLOSE_M]);
+  const evs = await eventsList(env);
   for (const e of evs) if (e.date === date && /^\d{1,2}:\d{2}$/.test(e.open || "")) { const [h, mi] = e.open.split(":").map(Number); win.push([h * 60 + mi, 1440]); }
   if (!win.some((x) => tm >= x[0] && tm < x[1])) return { error: "time" };
   return { ok: true, time: m[1].padStart(2, "0") + ":" + m[2], date: days === 0 ? "" : date };
+}
+// Reguläre Öffnungszeit Mo–Fr 07:30–15:30 (Minuten ab Mitternacht, Europe/Berlin) – gleiche Werte wie HOURS in index.html
+const REG_OPEN_M = 450, REG_CLOSE_M = 930;
+// Eventtermine aus KV, ersatzweise aus public/events.json
+async function eventsList(env) {
+  let evs = ((await getJSON(env.DATA, "events")) || {}).events || [];
+  if (!evs.length) { try { evs = (await (await env.ASSETS.fetch(new URL("/events.json", "https://pizzeria-koenigspalast.de"))).json()).events || []; } catch (e) { evs = []; } }
+  return evs;
+}
+// Ist der Laden JETZT geöffnet? Maßgeblich für Sofortbestellungen (ohne Wunschzeit).
+// Gleiche Regeln wie computeStatus() in index.html:
+// 1. Ein gültiger Status von Hand (Website-PIN, Telegram, Rückfrage „Habt ihr noch geöffnet?“) entscheidet allein.
+// 2. Sonst: Mo–Fr 07:30–15:30, an Eventtagen ab Öffnung (4 Std. vor Beginn) bis Mitternacht und nach einem Eventtag bis 04:00.
+//    Wann an Eventabenden wirklich geschlossen wird, setzt die stündliche Rückfrage im Bot als Status von Hand.
+async function openNow(env) {
+  const now = Date.now();
+  const st = await getJSON(env.DATA, "status");
+  if (st && (st.state === "open" || st.state === "closed") && st.expires > now) return st.state === "open";
+  const bn = berlinNow();
+  if (bn.dow >= 1 && bn.dow <= 5 && bn.m >= REG_OPEN_M && bn.m < REG_CLOSE_M) return true;
+  const evs = await eventsList(env), today = berlinDate(now), yest = berlinDate(berlinEpoch(today, "12:00") - 86400000);
+  const minOf = (hm) => { const [h, mi] = String(hm).split(":").map(Number); return h * 60 + mi; };
+  if (evs.some((e) => e.date === today && /^\d{1,2}:\d{2}$/.test(e.open || "") && bn.m >= minOf(e.open))) return true;
+  if (bn.m < 240 && evs.some((e) => e.date === yest)) return true;
+  return false;
 }
 // "Sa., 29.11., 18:30 Uhr" bzw. "18:30 Uhr"
 const wishStr = (r) => (r && r.time ? (r.date ? new Intl.DateTimeFormat("de-DE", { weekday: "short", day: "2-digit", month: "2-digit", timeZone: "UTC" }).format(new Date(r.date + "T12:00:00Z")) + ", " : "") + String(r.time).replace(/\s*uhr$/i, "") + " Uhr" : "");
@@ -645,6 +669,8 @@ async function handleCheckout(b, req, env) {
   if (!lief && invEmail) { const v0 = await checkAddr(env, billAddr); if (v0.error) return json({ error: "billaddr" }, 422); }
   const wt = await checkWish(env, b.time, b.date);
   if (wt.error) return json({ error: "time" }, 400);
+  // Sofortbestellung (ohne Wunschzeit) nur, wenn der Laden jetzt wirklich geöffnet ist – auch bei direkten API-Aufrufen
+  if (!wt.time && !wt.date && !(await openNow(env))) return json({ error: "closed" }, 409);
   // Preise serverseitig nachrechnen
   const menu = await (await env.ASSETS.fetch(new URL("/menu.json", req.url))).json();
   const PRd = await getJSON(kv, "prices");
