@@ -512,6 +512,7 @@ input[type=checkbox],input[type=radio]{width:20px;height:20px;accent-color:var(-
   <div id="ord-list"></div>
   <div class="col" style="margin-top:14px">
     <button class="btn ghost" id="ord-refresh">Aktualisieren</button>
+    <button class="btn ghost" id="ord-older">Ältere anzeigen</button>
     <button class="btn ghost" id="ord-clear">Alle löschen</button>
     <button class="btn ghost" id="ord-close">Schließen</button>
   </div>
@@ -916,11 +917,15 @@ dlg.querySelectorAll("[data-set]").forEach(b=>b.onclick=async()=>{
 });
 /* Bestellanfragen */
 const odlg=$("orders");
-async function loadOrders(){
-  const box=$("ord-list");$("ord-msg").textContent="";$("ord-clear").textContent="Alle löschen";
+/* Automatisch nachladen nur, solange das Fenster sichtbar ist, jede Minute, höchstens 30 Minuten nach dem letzten Antippen.
+   So bleibt die Website auch dann stabil, wenn das Bestellfenster auf einem Tablet offen liegen bleibt (Tagesgrenzen von Cloudflare). */
+let ORD_DAYS=3,ordTouch=0;
+async function loadOrders(days){
+  if(days)ORD_DAYS=days;
+  const box=$("ord-list");$("ord-msg").textContent="";$("ord-clear").textContent="Alle löschen";$("ord-older").textContent=ORD_DAYS>3?"Nur letzte 3 Tage":"Ältere anzeigen (30 Tage)";
   let list=[];
   try{
-    if(STATUS_API){const r=await post("/orders/list",{sess:OPIN});if(!r.ok){odlg.close();lost();return}list=(await r.json()).orders||[]}
+    if(STATUS_API){const r=await post("/orders/list",{sess:OPIN,days:ORD_DAYS});if(!r.ok){odlg.close();lost();return}list=(await r.json()).orders||[]}
     else list=store.get("demoOrders")||[];
   }catch(e){box.innerHTML="";$("ord-msg").textContent="Konnte die Bestellanfragen nicht laden.";return}
   box.innerHTML=list.length?list.map(o=>`<div class="ord"><div class="oh"><b>${o.no?"Nr. "+o.no+" · ":""}${esc(o.name)}</b><span>${new Date(o.t).toLocaleString("de-DE",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"})}</span></div><div class="os">${esc(o.type)}${o.addr?" · "+esc(o.addr):""}${o.time?" · Wunschzeit: "+esc(o.time):""}${o.phone?" · Tel: "+esc(o.phone):""}${o.email?" · "+esc(o.email):""}</div><pre>${esc(o.lines.join("\n"))}</pre>${o.note?`<div class="os">Anmerkung: ${esc(o.note)}</div>`:""}${o.priceNote?`<div class="os">⚠️ ${esc(o.priceNote)}</div>`:""}<div class="oh"><b>${eur((o.total||0)+(o.fee||0))}</b>${o.fee?`<span>inkl. ${eur(o.fee)} Liefergebühr</span>`:""}${o.paid?`<span>✅ online bezahlt</span>`:(o.pay==="vorort"?(o.cashPaid?`<span>✅ vor Ort bezahlt${o.payMethod==="bar"?" (bar)":o.payMethod==="karte"?" (Karte)":""}</span>`:`<span>💶 Zahlung vor Ort</span>`):"")}<button class="add" type="button" data-del="${esc(o.id)}">Löschen</button></div></div>`).join(""):"<p>Keine Bestellanfragen gespeichert.</p>";
@@ -932,8 +937,9 @@ async function delOrders(body){
     await loadOrders();
   }catch(e){$("ord-msg").textContent="Konnte nicht löschen."}
 }
-$("owner-orders").onclick=()=>{dlg.close();odlg.showModal();loadOrders()};
-$("ord-refresh").onclick=loadOrders;
+$("owner-orders").onclick=()=>{dlg.close();odlg.showModal();ordTouch=Date.now();loadOrders(3)};
+$("ord-refresh").onclick=()=>{ordTouch=Date.now();loadOrders()};
+$("ord-older").onclick=()=>{ordTouch=Date.now();loadOrders(ORD_DAYS>3?3:30)};
 $("ord-close").onclick=()=>odlg.close();
 $("ord-list").addEventListener("click",e=>{const b=e.target.closest("[data-del]");if(b)delOrders({id:b.dataset.del})});
 $("ord-clear").onclick=()=>{const b=$("ord-clear");if(b.dataset.sure){b.dataset.sure="";delOrders({all:true})}else{b.dataset.sure="1";b.textContent="Wirklich alle löschen?"}};
@@ -1092,7 +1098,11 @@ if(q==="1"){CART=[];persist();$("paid-t").textContent="Danke, deine Zahlung ist 
 else{$("paid-t").textContent="Zahlung abgebrochen";$("paid-p").textContent="Es wurde nichts abgebucht. Dein Warenkorb ist noch da."}
 $("paid-ok").onclick=()=>d.close();d.showModal();
 }
-setInterval(()=>{if(odlg.open)loadOrders()},20000);
+setInterval(()=>{
+  if(!odlg.open||document.visibilityState!=="visible"||ORD_DAYS>3)return;
+  if(Date.now()-ordTouch>30*60000){$("ord-msg").textContent="Automatisches Aktualisieren pausiert. Bitte „Aktualisieren“ tippen.";return}
+  loadOrders();
+},60000);
 })();
 </script><script>
 (()=>{const st=$("c-street"),hn=$("c-hnr"),pz=$("c-plz"),ct=$("c-city"),hid=$("c-addr"),hint=$("addr-hint");

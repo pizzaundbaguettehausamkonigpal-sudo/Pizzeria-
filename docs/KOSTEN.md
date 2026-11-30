@@ -60,6 +60,7 @@ Bei 100 Mails pro Tag ist die Grenze also bei **etwa 25 Bestellungen an einem Ta
 - **Google-Adressprüfung:** Jede geprüfte Adresse wird 30 Tage gespeichert und nicht erneut abgefragt.
 - **Google-Fahrstrecke:** Neu mit Paket 13 wird jede Adresse 7 Tage gespeichert. Stammkunden kosten dann keinen neuen Abruf.
 - **Google-Bewertung:** Sie wird höchstens alle 20 Stunden abgefragt.
+- **Bestellfenster im Inhaberbereich:** Es lädt nur die letzten 3 Tage (ältere auf Knopfdruck), nur solange es sichtbar ist, einmal pro Minute und höchstens 30 Minuten nach dem letzten Antippen. Vorher (alle 20 Sekunden, bis zu 300 Bestellungen) hätte ein offen liegendes Tablet die KV-Lesegrenze in etwa 2 Stunden aufgebraucht.
 - **Statusadresse `/api/health`:** Sie liest nur und wird 60 Sekunden zwischengespeichert.
 
 ## Wo man die echten Zahlen sieht
