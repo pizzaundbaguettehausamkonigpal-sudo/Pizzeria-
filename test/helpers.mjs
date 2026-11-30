@@ -2,13 +2,14 @@
 // Es wird nie ein echter Dienst angesprochen: jede fetch-Anfrage landet im Mock und wird protokolliert.
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 export const workerSrc = fs.readFileSync(root + "src/worker.js", "utf8");
 export const menuJson = fs.readFileSync(root + "public/menu.json", "utf8");
 
 // Alle Funktionen/Konstanten, die Tests direkt aufrufen dürfen
-const NAMES = ["checkWish", "openNow", "eventsList", "priceCart", "soldOutHit", "handleCheckout", "saveOrder", "berlinNow", "berlinDate", "berlinEpoch", "vatSplit", "addLedger", "setOrderNo", "tierFor", "markPaid", "dailyReport", "monthlyReport", "tgProcess", "payGroup", "notifyTelegram"];
+const NAMES = ["checkWish", "openNow", "eventsList", "priceCart", "soldOutHit", "handleCheckout", "saveOrder", "berlinNow", "berlinDate", "berlinEpoch", "vatSplit", "addLedger", "setOrderNo", "tierFor", "markPaid", "dailyReport", "monthlyReport", "tgProcess", "payGroup", "notifyTelegram", "nextSeq", "handleRefund", "refundsIn", "claimStripeEvent"];
 
 /** Feste Uhrzeit: iso = Zeitpunkt mit Zeitzone, z. B. "2026-12-07T10:00:00+01:00" */
 export function fakeDate(iso) {
@@ -66,4 +67,18 @@ export function loadWorker(opts = {}) {
 export async function api(w, path, body, ip = "1.2.3.4") {
   const r = await w.mod.fetch(new Request("https://pizzeria-koenigspalast.de/api" + path, { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": ip }, body: JSON.stringify(body) }), w.env);
   return { status: r.status, body: await r.json().catch(() => ({})) };
+}
+
+/** Nachgebaute D1-Datenbank (SQLite im Speicher, gleiche Aufrufe wie Cloudflare D1) */
+export function memD1() {
+  const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
+  const d = new DatabaseSync(":memory:");
+  const plain = (r) => (r ? { ...r } : null);
+  const stmt = (sql, args = []) => ({
+    bind: (...a) => stmt(sql, a),
+    async run() { const r = d.prepare(sql).run(...args); return { success: true, meta: { changes: Number(r.changes) } }; },
+    async first(col) { const r = plain(d.prepare(sql).get(...args)); return r ? (col ? r[col] : r) : null; },
+    async all() { return { results: d.prepare(sql).all(...args).map(plain) }; },
+  });
+  return { prepare: (sql) => stmt(sql), async batch(list) { const out = []; for (const x of list) out.push(await x.run()); return out; }, sql: d };
 }
