@@ -174,6 +174,7 @@ dialog.full[open]{display:block}
 .ord{border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin-bottom:10px;background:#131315}.ord .oh{display:flex;justify-content:space-between;gap:10px;align-items:center}.ord .oh span{color:var(--mute);font-size:.82rem}.ord .os{color:var(--mute);font-size:.86rem;margin:2px 0}.ord pre{white-space:pre-wrap;font:inherit;font-size:.9rem;margin:8px 0}
 @media(max-width:700px){nav ul{display:none}.hero{padding-top:50px}}
 [hidden]{display:none!important}
+.it small.info{display:block;color:var(--mute);font-size:.78rem;margin-top:2px}
 </style>
 <link rel="icon" href="/favicon.ico" sizes="48x48">
 <link rel="icon" type="image/png" href="/favicon.png" sizes="192x192">
@@ -614,6 +615,8 @@ let MENU={
   ["Capri Sun Jungle Drink","",[1],[1]]]}
 };
 let ORDER=["pizza","broetchen","baguette","pommes","bowl","salate","getraenke"];
+let ALLERGENS={"A":"Glutenhaltiges Getreide","B":"Krebstiere","C":"Eier","D":"Fisch","E":"Erdnüsse","F":"Soja","G":"Milch (einschließlich Laktose)","H":"Schalenfrüchte (Nüsse)","I":"Sellerie","J":"Senf","K":"Sesamsamen","L":"Schwefeldioxid und Sulfite","M":"Lupinen","N":"Weichtiere"};
+let INFO={};
 /* ===== ENDE SPEISEKARTE ===== */
 
 /* ===== PREISE (Standard + Änderungen vom Inhaber) ===== */
@@ -656,10 +659,14 @@ function summary(l){
 /* ===== MENÜ ANZEIGEN ===== */
 const pics=l=>`<div class="pics ${l.length>1&&l.length!==3?"g2":""}">${l.map(p=>`<img loading="lazy" class="${p.startsWith("stock-")?"":"own"}" src="img/${p}.jpg" alt="">`).join("")}</div>`;
 const chips=c=>c?`<div class="chips">${c.map(x=>`<span class="chip">${x}</span>`).join("")}</div>`:"";
+/* Allergene, Zusatzstoffe, Pfand: nur was die Inhaber in menu.json (INFO) gepflegt haben. Nichts wird geschätzt oder ergänzt. */
+function infoOf(ck,i){return (INFO&&INFO[ck+"|"+i])||{}}
+function infoHtml(ck,i){const f=infoOf(ck,i),p=[];if(Array.isArray(f.allergens))p.push(f.allergens.length?"Allergene: "+f.allergens.map(esc).join(", "):"Keine der 14 Hauptallergene");if(f.additives)p.push("Zusatzstoffe: "+esc(f.additives));if(typeof f.pfand==="number")p.push("davon Pfand "+eur(f.pfand));return p.length?`<small class="info">${p.join(" · ")}</small>`:""}
+function infoNote(){let all=0,done=0,used=new Set();ORDER.forEach(ck=>MENU[ck].items.forEach((_,i)=>{all++;const f=infoOf(ck,i);if(Array.isArray(f.allergens)){done++;f.allergens.forEach(a=>used.add(a))}}));const leg=[...used].sort().map(a=>`<b>${esc(a)}</b> ${esc((ALLERGENS||{})[a]||a)}`).join(" · ");const miss=done<all?`<p>ℹ️ Informationen zu Allergenen und Zusatzstoffen${done?" für Gerichte ohne Angabe":""} bekommst du vor der Bestellung telefonisch unter <a href="tel:+4921514546528" style="color:var(--gold)">02151 4546528</a> oder im Laden.</p>`:"";return miss||leg?`<div class="legal allerg" style="margin:0 0 14px">${miss}${leg?`<p style="margin:6px 0 0"><small>Allergene: ${leg}</small></p>`:""}</div>`:""}
 function renderMenu(){
-  document.getElementById("menu").innerHTML=ORDER.map(ck=>{
+  document.getElementById("menu").innerHTML=infoNote()+ORDER.map(ck=>{
     const C=MENU[ck];
-    return `<div class="cat" id="cat-${ck}"><h3>${C.title}</h3>${C.note?`<p class="note">${C.note}</p>`:""}<div class="catgrid${C.pics&&C.pics.length?"":" one"}"><div><div class="items">${C.items.map((it,i)=>`<div class="it"><div><b>${it[0]}</b>${it[1]?`<small>${it[1]}</small>`:""}</div><div class="buy">${it[2].map((_,si)=>{const k=`${ck}|${i}|${si}`;return `<button class="add" data-key="${k}">${C.sizes?C.sizes[si]+" · ":""}${eur(basePrice(k))}<span>＋</span></button>`}).join("")}</div></div>`).join("")}</div>${chips(C.chips)}</div>${C.pics&&C.pics.length?pics(C.pics):""}</div></div>`;
+    return `<div class="cat" id="cat-${ck}"><h3>${C.title}</h3>${C.note?`<p class="note">${C.note}</p>`:""}<div class="catgrid${C.pics&&C.pics.length?"":" one"}"><div><div class="items">${C.items.map((it,i)=>`<div class="it"><div><b>${it[0]}</b>${it[1]?`<small>${it[1]}</small>`:""}${infoHtml(ck,i)}</div><div class="buy">${it[2].map((_,si)=>{const k=`${ck}|${i}|${si}`;return `<button class="add" data-key="${k}">${C.sizes?C.sizes[si]+" · ":""}${eur(basePrice(k))}<span>＋</span></button>`}).join("")}</div></div>`).join("")}</div>${chips(C.chips)}</div>${C.pics&&C.pics.length?pics(C.pics):""}</div></div>`;
   }).join("");
   $("mnav").innerHTML=ORDER.map(ck=>`<button data-go="${ck}">${MENU[ck].title.replace(/ \(.*\)/,"")}</button>`).join("");
 }
@@ -915,7 +922,7 @@ let lastMode=priceMode();
 renderMenu();
 setInterval(()=>{const m=priceMode();if(m!==lastMode){lastMode=m;renderMenu();renderCart()}},30000);
 /* Speisekarte: Quelle ist /menu.json (damit rechnet auch der Server). Weicht sie von der Kopie oben ab, wird sie übernommen. */
-fetch("/menu.json",{cache:"no-cache"}).then(r=>r.ok?r.json():null).then(j=>{if(!j||!j.MENU||!Array.isArray(j.ORDER)||!Array.isArray(j.TOPS)||!Array.isArray(j.SAUCES)||!j.ADDON)return;if(JSON.stringify([j.SAUCES,j.TOPS,j.ADDON,j.MENU,j.ORDER])===JSON.stringify([SAUCES,TOPS,ADDON,MENU,ORDER]))return;SAUCES=j.SAUCES;TOPS=j.TOPS;ADDON=j.ADDON;MENU=j.MENU;ORDER=j.ORDER;CART=CART.filter(x=>{try{return !!itemOf(x.key)}catch(e){return false}});renderMenu();renderCart();persist()}).catch(()=>{});
+fetch("/menu.json",{cache:"no-cache"}).then(r=>r.ok?r.json():null).then(j=>{if(!j||!j.MENU||!Array.isArray(j.ORDER)||!Array.isArray(j.TOPS)||!Array.isArray(j.SAUCES)||!j.ADDON)return;if(JSON.stringify([j.SAUCES,j.TOPS,j.ADDON,j.MENU,j.ORDER,j.ALLERGENS||{},j.INFO||{}])===JSON.stringify([SAUCES,TOPS,ADDON,MENU,ORDER,ALLERGENS,INFO]))return;SAUCES=j.SAUCES;TOPS=j.TOPS;ADDON=j.ADDON;MENU=j.MENU;ORDER=j.ORDER;ALLERGENS=j.ALLERGENS||{};INFO=j.INFO||{};CART=CART.filter(x=>{try{return !!itemOf(x.key)}catch(e){return false}});renderMenu();renderCart();persist()}).catch(()=>{});
 (async()=>{
   // Läuft die Netlify-Funktion? Dann gelten Status, Preise und Termine für alle Besucher.
   try{const r=await fetch("/api/status",{cache:"no-store"});if(r.ok&&(r.headers.get("content-type")||"").includes("json")){await r.json();STATUS_API="/api"}}catch(e){}
