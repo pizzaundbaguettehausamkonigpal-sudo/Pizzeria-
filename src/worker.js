@@ -691,11 +691,55 @@ function autoMode() {
   const { dow, m } = berlinNow();
   return dow >= 1 && dow <= 5 && m >= 7 * 60 && m < 14 * 60 + 30 ? "d" : "e";
 }
+// Prüft die Speisekarte (public/menu.json) auf Fehler, bevor jemand damit bestellt. Gibt eine Liste von Fehlern zurück (leer = in Ordnung).
+// Benutzt von: Selbsttest, Tests (npm test) und scripts/sync-menu.mjs. Die Reihenfolge der Artikel ist Teil der Warenkorb-Schlüssel
+// (kategorie|index|größe): neue Artikel nur hinten anfügen, nie mittendrin einfügen oder löschen.
+export function validateMenu(m) {
+  const E = [];
+  const isPrice = (p) => typeof p === "number" && p > 0 && p < 500 && Math.abs(Math.round(p * 100) - p * 100) < 1e-6;
+  if (!m || typeof m !== "object") return ["menu.json ist kein Objekt"];
+  for (const k of ["SAUCES", "TOPS", "ADDON", "MENU", "ORDER"]) if (!m[k]) E.push("Feld " + k + " fehlt");
+  if (E.length) return E;
+  if (!Array.isArray(m.SAUCES) || !m.SAUCES.every((s) => typeof s === "string" && s)) E.push("SAUCES muss eine Liste von Namen sein");
+  for (const [a, v] of Object.entries(m.ADDON)) if (!v || typeof v.n !== "string" || !isPrice(v.p)) E.push("ADDON." + a + ": Name oder Preis ungültig");
+  for (const k of ["m", "o", "sauce", "bake"]) if (!m.ADDON[k]) E.push("ADDON." + k + " fehlt");
+  if (!Array.isArray(m.TOPS)) E.push("TOPS muss eine Liste sein");
+  else for (const t of m.TOPS) if (!Array.isArray(t) || typeof t[0] !== "string" || !m.ADDON[t[1]]) E.push("Zutat " + JSON.stringify(t) + ": unbekannte Preisgruppe");
+  if (!Array.isArray(m.ORDER)) E.push("ORDER muss eine Liste sein");
+  else {
+    for (const c of m.ORDER) if (!m.MENU[c]) E.push("ORDER nennt die Kategorie „" + c + "“, die es nicht gibt");
+    for (const c of Object.keys(m.MENU)) if (!m.ORDER.includes(c)) E.push("Kategorie „" + c + "“ fehlt in ORDER");
+  }
+  for (const [c, C] of Object.entries(m.MENU)) {
+    if (!/^[a-z]+$/.test(c)) E.push("Kategorie-Schlüssel „" + c + "“: nur Kleinbuchstaben a–z erlaubt");
+    if (!C || typeof C.title !== "string" || !Array.isArray(C.items) || !C.items.length) { E.push(c + ": Titel oder Artikel fehlen"); continue; }
+    const nSizes = C.sizes ? C.sizes.length : 1, names = new Set();
+    C.items.forEach((it, i) => {
+      const w = c + "[" + i + "] " + (Array.isArray(it) ? it[0] : "?");
+      if (!Array.isArray(it) || typeof it[0] !== "string" || !it[0] || typeof it[1] !== "string") { E.push(w + ": Aufbau muss [Name, Beschreibung, Preise Mo–Fr, Preise sonst, Optionen?] sein"); return; }
+      if (names.has(it[0])) E.push(w + ": Name doppelt");
+      names.add(it[0]);
+      for (const k of [2, 3]) {
+        if (!Array.isArray(it[k]) || it[k].length !== nSizes) E.push(w + ": " + (k === 2 ? "Preise Mo–Fr" : "Preise sonst") + " brauchen " + nSizes + " Wert(e)");
+        else if (!it[k].every(isPrice)) E.push(w + ": ungültiger Preis " + JSON.stringify(it[k]) + " (Euro mit höchstens 2 Nachkommastellen)");
+      }
+      const o = it[4] !== undefined ? it[4] : C.opt;
+      if (o && typeof o === "object") {
+        if (o.pick && (!Array.isArray(o.pick.options) || !o.pick.options.length)) E.push(w + ": Auswahl (pick) ohne Optionen");
+        if (o.incl && !(o.tops && Number.isInteger(o.incl) && o.incl > 0)) E.push(w + ": incl braucht tops und eine ganze Zahl");
+        if (Array.isArray(o.sauces) && !o.sauces.every((s) => typeof s === "string")) E.push(w + ": sauces ungültig");
+      }
+    });
+  }
+  return E;
+}
 // Rechnet den Warenkorb serverseitig nach (gleiche Regeln wie die Seite), damit Preise nicht verändert werden können.
+// Intern wird in Cent (ganze Zahlen) gerechnet, damit keine Rundungsfehler entstehen.
 function priceCart(menu, PR, mode, cart) {
+  const cents = (x) => Math.round(Number(x) * 100);
   const addon = (a) => {
     const o = PR["addon|" + a + "|0"];
-    return o && typeof o.d === "number" ? o.d : menu.ADDON[a].p;
+    return cents(o && typeof o.d === "number" ? o.d : menu.ADDON[a].p);
   };
   if (!Array.isArray(cart) || !cart.length || cart.length > 40) return { error: "cart" };
   const out = [];
@@ -712,7 +756,7 @@ function priceCart(menu, PR, mode, cart) {
     const sel = l.sel && typeof l.sel === "object" ? l.sel : {};
     const o = (it[4] !== undefined ? it[4] : C.opt) || {};
     const ov = PR[key] && PR[key][mode];
-    let unit = typeof ov === "number" ? ov : list[Number(s)];
+    let unitC = cents(typeof ov === "number" ? ov : list[Number(s)]);
     const tops = Array.isArray(sel.tops) ? sel.tops : [];
     const sauces = Array.isArray(sel.sauces) ? sel.sauces : [];
     if (tops.length > 14 || sauces.length > 12) return { error: "cart" };
@@ -726,7 +770,7 @@ function priceCart(menu, PR, mode, cart) {
     }
     const okS = Array.isArray(o.sauces) ? o.sauces : menu.SAUCES;
     for (const n of sauces) if (!okS.includes(n)) return { error: "cart" };
-    unit += Math.max(0, sauces.length - (o.sauce || 0)) * addon("sauce");
+    unitC += Math.max(0, sauces.length - (o.sauce || 0)) * addon("sauce");
     if (sel.bake) {
       if (!o.bake) return { error: "cart" };
       ing.push(addon("bake"));
@@ -735,11 +779,11 @@ function priceCart(menu, PR, mode, cart) {
     if (o.incl) {
       if (ing.length < o.incl) return { error: "cart" };
       ing.sort((a, b) => b - a);
-      unit += ing.slice(0, Math.max(0, ing.length - o.incl)).reduce((a, b) => a + b, 0);
-    } else unit += ing.reduce((a, b) => a + b, 0);
+      unitC += ing.slice(0, Math.max(0, ing.length - o.incl)).reduce((a, b) => a + b, 0);
+    } else unitC += ing.reduce((a, b) => a + b, 0);
     if (sel.noSauce === true && (sauces.length || o.sauce === undefined)) return { error: "cart" };
     const pick = o.pick ? (o.pick.options.includes(sel.pick) ? sel.pick : o.pick.options[0]) : "";
-    unit = Math.round(unit * 100) / 100;
+    const unit = unitC / 100;
     const pre = C.prefix || "";
     const base = pre && !it[0].toLowerCase().includes(pre.trim().toLowerCase()) ? pre + it[0] : it[0];
     const name = base + (C.sizes ? ` (${C.sizes[Number(s)]})` : "");
@@ -752,7 +796,7 @@ function priceCart(menu, PR, mode, cart) {
     if (sel.bake) det.push("Überbacken");
     out.push({ key, name, det, note: str(l.note, 200), qty, unit, cat: c, desc: String(it[1] || "") });
   }
-  return { lines: out, sum: Math.round(out.reduce((a, x) => a + x.unit * x.qty, 0) * 100) / 100 };
+  return { lines: out, sum: out.reduce((a, x) => a + Math.round(x.unit * 100) * x.qty, 0) / 100 };
 }
 async function stripePost(env, path, params) {
   const r = await fetch("https://api.stripe.com/v1/" + path, {
@@ -1871,7 +1915,7 @@ async function selfCheck(env, manual) {
   const age = (s) => { const m = String(s || "").match(/(\d{4}-\d{2}-\d{2}T[\d:.]+Z)/); return m ? now - Date.parse(m[1]) : Infinity; };
   await step("Speicher (Cloudflare KV)", "Cloudflare-Status prüfen, KV-Bindung DATA in wrangler.toml prüfen.", async () => { const v = String(now); await kv.put("selftest", v, { expirationTtl: 3600 }); if ((await kv.get("selftest")) !== v) throw new Error("Lesen/Schreiben stimmt nicht überein"); return "ok"; });
   await step("Website-Dateien", "Letzten GitHub-Commit und Cloudflare-Deployment prüfen.", async () => { const r = await env.ASSETS.fetch(new URL("/", H)); const t = await r.text(); if (!r.ok || !t.includes('id="ck-next"') || !t.includes('id="acct"')) throw new Error("Startseite fehlt oder ist unvollständig (HTTP " + r.status + ")"); return "ok"; });
-  await step("Speisekarte und Preisberechnung", "menu.json auf Tippfehler prüfen (muss gültiges JSON sein).", async () => { const menu = await (await env.ASSETS.fetch(new URL("/menu.json", H))).json(); const PR = ((await getJSON(kv, "prices")) || {}).prices || {}; const p = priceCart(menu, PR, "e", [{ key: "getraenke|0|0", qty: 2, sel: {} }]); if (p.error || !(p.sum > 0)) throw new Error("Preis konnte nicht berechnet werden"); return Object.keys(menu.MENU).length + " Kategorien"; });
+  await step("Speisekarte und Preisberechnung", "public/menu.json prüfen (gültiges JSON, Aufbau und Preise); danach „npm run menu“ und „npm test“.", async () => { const menu = await (await env.ASSETS.fetch(new URL("/menu.json", H))).json(); const errs = validateMenu(menu); if (errs.length) throw new Error("Speisekarte fehlerhaft: " + errs.slice(0, 3).join("; ") + (errs.length > 3 ? " (+" + (errs.length - 3) + " weitere)" : "")); const PR = ((await getJSON(kv, "prices")) || {}).prices || {}; const p = priceCart(menu, PR, "e", [{ key: "getraenke|0|0", qty: 2, sel: {} }]); if (p.error || !(p.sum > 0)) throw new Error("Preis konnte nicht berechnet werden"); return Object.keys(menu.MENU).length + " Kategorien"; });
   await step("Kundenkonten (Datenbank D1)", "Cloudflare D1 „pizzeria-kunden“ und die Bindung DB in wrangler.toml prüfen.", async () => { if (!env.DB) throw new Error("Datenbank nicht verbunden"); const r = await (await db(env)).prepare("SELECT COUNT(*) AS n FROM customers").first(); return ((r && r.n) || 0) + " Konten"; });
   await step("Google Fahrstrecke (Lieferkosten)", "Google Cloud: Abrechnung aktiv? Routes API aktiviert? Schlüssel GOOGLE_MAPS_KEY gültig?", async () => { if (!env.GOOGLE_MAPS_KEY) throw new Error("GOOGLE_MAPS_KEY fehlt"); const r = await routeKm(env, "Westparkstraße 1, 47803 Krefeld"); if (r.error) throw new Error("Routes API antwortet nicht richtig (" + r.error + ")"); return r.km.toFixed(1).replace(".", ",") + " km Testroute"; });
   await step("Google Adressprüfung (Places)", "Google Cloud: Places API (New) aktiviert und für den Schlüssel erlaubt?", async () => { const r = await fetch("https://places.googleapis.com/v1/places:searchText", { method: "POST", headers: { "content-type": "application/json", "X-Goog-Api-Key": env.GOOGLE_MAPS_KEY || "", "X-Goog-FieldMask": "places.id" }, body: JSON.stringify({ textQuery: "Westparkstraße 102, 47803 Krefeld", languageCode: "de", regionCode: "DE" }) }); if (!r.ok) throw new Error("Places API: HTTP " + r.status); const j = await r.json().catch(() => ({})); if (!(j.places || []).length) throw new Error("Places API findet die Testadresse nicht"); return "ok"; });

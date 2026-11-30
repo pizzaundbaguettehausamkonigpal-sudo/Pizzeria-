@@ -27,7 +27,7 @@ Dieses Dokument ist Schritt 1 des Upgrade-Auftrags. Es beschreibt, was es wirkli
 | Selbsttest + Claude-Fehlerbehebung (PR, Freigabe, Verwerfen, Rückgängig) | `selfCheck`, `claudeFix`, `prDecision`, `claudeReply` | vollständig. Der Selbsttest prüft Erreichbarkeit statt ganzer Abläufe (P2.2) |
 | Inhaber-/Mitarbeiter-PIN | `handleApi` | PIN nur noch bei der Anmeldung, danach Sitzung (12 Std.); Sperre nach 5 Fehlversuchen je Gerät bzw. 40 insgesamt (Paket 7). Mitarbeiter dürfen Preise ändern; **so gewollt** (Entscheidung vom 30.11.2026) |
 | Turnstile | `humanOk` | vollständig |
-| Speisekarte | `menu.json` **und** fest in index.html (`MENU`) | **doppelt** (P0.3) |
+| Speisekarte | `public/menu.json` ist die Quelle; die Kopie in index.html wird mit `npm run menu` erzeugt, die Seite lädt menu.json beim Start nach; Prüfung `validateMenu` (Paket 8) |
 | Allergene, Pfandfelder, Steuerkategorie je Artikel | – | fehlen (P1.5, P1.6, P1.8) |
 | Tests, GitHub Actions | `test/`, `.github/workflows/tests.yml` | **neu** (Paket 1) |
 
@@ -92,7 +92,7 @@ Dieses Dokument ist Schritt 1 des Upgrade-Auftrags. Es beschreibt, was es wirkli
 | 5 | P0.5 Versand-Warteschlange | Outbox in D1, Wiederholung per Cron, „Rechnung erneut senden“ im Bot | **erledigt** (PR) |
 | 6 | P1.2 + P1.3 + P1.4 | XSS (Events, Anmerkungen), Tracking-Token, WhatsApp-Anfragen serverseitig rechnen | **erledigt** (PR) |
 | 7 | P1.1 Anmeldung | Sitzungen, Sperre bei Fehlversuchen, Rollen wie bisher | **erledigt** (PR) |
-| 8 | P0.3 Speisekarte aus einer Quelle | Website lädt menu.json, Validierung, Cent-Beträge | offen |
+| 8 | P0.3 Speisekarte aus einer Quelle | Website lädt menu.json, Validierung, Cent-Beträge | **erledigt** (PR) |
 | 9 | P1.5–P1.8 | Felder für Allergene, Pfand, Steuerkategorie; Trinkgeld/Aufstockung | offen, braucht Daten der Inhaber |
 | 10 | P1.9 Rechnungsarchiv (R2) | Archiv, Stornoprozess | offen, braucht R2-Aktivierung |
 | 11 | P2.1–P2.4 | Demo-Modus nur bewusst, besserer Selbsttest, robustere Termine, Anleitung externe Überwachung | offen |
