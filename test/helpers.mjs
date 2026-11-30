@@ -9,7 +9,7 @@ export const workerSrc = fs.readFileSync(root + "src/worker.js", "utf8");
 export const menuJson = fs.readFileSync(root + "public/menu.json", "utf8");
 
 // Alle Funktionen/Konstanten, die Tests direkt aufrufen dürfen
-const NAMES = ["checkWish", "openNow", "eventsList", "priceCart", "soldOutHit", "handleCheckout", "saveOrder", "berlinNow", "berlinDate", "berlinEpoch", "vatSplit", "addLedger", "setOrderNo", "tierFor", "markPaid", "dailyReport", "monthlyReport", "tgProcess", "payGroup", "notifyTelegram", "nextSeq", "handleRefund", "refundsIn", "claimStripeEvent"];
+const NAMES = ["checkWish", "openNow", "eventsList", "priceCart", "soldOutHit", "handleCheckout", "saveOrder", "berlinNow", "berlinDate", "berlinEpoch", "vatSplit", "addLedger", "setOrderNo", "tierFor", "markPaid", "dailyReport", "monthlyReport", "tgProcess", "payGroup", "notifyTelegram", "nextSeq", "handleRefund", "refundsIn", "claimStripeEvent", "runOutbox", "queueOpen", "resendInvoice"];
 
 /** Feste Uhrzeit: iso = Zeitpunkt mit Zeitzone, z. B. "2026-12-07T10:00:00+01:00" */
 export function fakeDate(iso) {
@@ -34,7 +34,7 @@ export function memKV(init = {}) {
 
 /**
  * Lädt den Worker. Rückgabe: { fns (interne Funktionen), mod (export default), env, calls (alle fetch-Aufrufe), kv }
- * opts.now: ISO-Zeit · opts.kv: KV-Startwerte · opts.env: zusätzliche env-Werte · opts.respond(url, init): eigene Mock-Antwort
+ * opts.now: ISO-Zeit · opts.kv: KV-Startwerte · opts.kvStore: vorhandener memKV · opts.env: zusätzliche env-Werte · opts.respond(url, init): eigene Mock-Antwort
  */
 export function loadWorker(opts = {}) {
   const calls = [];
@@ -53,7 +53,7 @@ export function loadWorker(opts = {}) {
   const D = opts.now ? fakeDate(opts.now) : Date;
   const src = workerSrc.replace(/^export default/m, "const __def =").replace(/^export /gm, "") + "\nreturn { __def, " + NAMES.join(", ") + " };";
   const out = new Function("fetch", "Date", src)(mockFetch, D);
-  const kv = memKV(opts.kv);
+  const kv = opts.kvStore || memKV(opts.kv); // kvStore: denselben Speicher über mehrere Zeitpunkte teilen
   const env = {
     DATA: kv,
     ASSETS: { fetch: async (u) => { const p = new URL(String(u)).pathname; if (p === "/menu.json") return new Response(menuJson); if (p === "/events.json") return new Response('{"events":[]}'); return new Response("", { status: 404 }); } },
