@@ -147,7 +147,7 @@ function deliveryDone(env, kind, rec) {
   if (!rec) return true;
   if (kind === "tg") return !!rec.tgDone || !env.TELEGRAM_BOT_TOKEN;
   if (kind === "confirm") return !!rec.confMail || !rec.email || !env.RESEND_API_KEY;
-  if (kind === "invoice") return !(rec.paid || rec.cashPaid) || rec.pay === "wa" || !env.RESEND_API_KEY || (!!rec.invBiz && (!rec.invEmail || !!rec.invCust));
+  if (kind === "invoice") return !(rec.paid || rec.cashPaid) || rec.pay === "wa" || ((!env.RESEND_API_KEY || (!!rec.invBiz && (!rec.invEmail || !!rec.invCust))) && (!env.ARCHIVE || !!rec.invArch));
   return true;
 }
 async function deliverOnce(env, kind, rec) {
@@ -270,7 +270,7 @@ async function opsCommand(env, raw) {
   const save = () => setJSON(kv, "ops", ops);
   const t = raw.replace(/\s+/g, " ").trim();
   const status = () => "Aktueller Stand:\n⏱ Wartezeit: " + (ops.wait ? ops.wait + " Minuten" : "normal") + "\n🛵 Lieferung: " + (ops.delOff ? "PAUSIERT" : "an") + "\n⛔ Ausverkauft: " + ((ops.out || []).map(outLabel).join(", ") || "nichts");
-  if (/^(hilfe|befehle|\/start|\/help)$/.test(t)) return "Am einfachsten: „/start“ schreiben oder unten auf „🏠 Menü“ tippen – dann geht alles per Knopf.\n\nOder per Nachricht:\n• „wartezeit 45“ – Zubereitungszeit auf 45 Minuten setzen (gilt für Lieferzeit-Mails)\n• „wartezeit normal“ – zurück auf normal\n• „lieferung aus“ / „lieferung an“ – Lieferung pausieren oder wieder an\n• „sucuk aus“ – alles mit Sucuk ausverkauft\n• „sucuk an“ – wieder verfügbar\n• „alles an“ – nichts mehr ausverkauft\n• „12 bar“ / „12 karte“ – Vor-Ort-Bestellung 12 als bar bzw. mit Karte bezahlt markieren (oder Knopf unter der Bestellung)\n• „12 bezahlt“ – als bezahlt markieren, ohne Zahlart\n• „rechnung 12“ – Rechnung zu Nr. 12 erneut verschicken\n• „status“ – aktueller Stand\n• „check“ – alle Funktionen der Website jetzt prüfen\n• „/start“ – Hauptmenü mit Knöpfen\n• „zugänge“ – alle Dienste und Zugänge (nur Inhaber)\n• „id“ – eigene Chat-ID anzeigen\n• „frage …“ – Claude etwas zur Website fragen, z. B. „frage Wie ändere ich einen Preis?“ (nur Inhaber-Chat)";
+  if (/^(hilfe|befehle|\/start|\/help)$/.test(t)) return "Am einfachsten: „/start“ schreiben oder unten auf „🏠 Menü“ tippen – dann geht alles per Knopf.\n\nOder per Nachricht:\n• „wartezeit 45“ – Zubereitungszeit auf 45 Minuten setzen (gilt für Lieferzeit-Mails)\n• „wartezeit normal“ – zurück auf normal\n• „lieferung aus“ / „lieferung an“ – Lieferung pausieren oder wieder an\n• „sucuk aus“ – alles mit Sucuk ausverkauft\n• „sucuk an“ – wieder verfügbar\n• „alles an“ – nichts mehr ausverkauft\n• „12 bar“ / „12 karte“ – Vor-Ort-Bestellung 12 als bar bzw. mit Karte bezahlt markieren (oder Knopf unter der Bestellung)\n• „12 bezahlt“ – als bezahlt markieren, ohne Zahlart\n• „rechnung 12“ – Rechnung zu Nr. 12 erneut verschicken\n• „storno 12“ – Rechnung zu Nr. 12 stornieren (nur Inhaber, mit Rückfrage)\n• „archiv“ – wie viele Rechnungen im Archiv liegen\n• „status“ – aktueller Stand\n• „check“ – alle Funktionen der Website jetzt prüfen\n• „/start“ – Hauptmenü mit Knöpfen\n• „zugänge“ – alle Dienste und Zugänge (nur Inhaber)\n• „id“ – eigene Chat-ID anzeigen\n• „frage …“ – Claude etwas zur Website fragen, z. B. „frage Wie ändere ich einen Preis?“ (nur Inhaber-Chat)";
   if (t === "status") return status();
   let m = t.match(/^warte?zeit:? (\d{1,3})(?: ?min(?:uten)?)?$/);
   if (m) { const n = Number(m[1]); if (n < 10 || n > 180) return "Bitte eine Wartezeit zwischen 10 und 180 Minuten angeben."; ops.wait = n; await save(); return "⏱ Wartezeit ist jetzt " + n + " Minuten. Kunden sehen das auf der Website und in der Lieferzeit-Mail."; }
@@ -345,7 +345,7 @@ async function dailyReport(env) {
       let cursor;
       do {
         const r = await kv.list({ prefix: "led:" + ym + ":", cursor, limit: 1000 });
-        for (const k of r.keys) { const e = await getJSON(kv, k.name); if (!e || e.t <= from || e.t > now) continue; const v = vatSplit(e); S.n++; S.sum += v.total; S[payGroup(e)] += v.total; if (e.type === "Lieferung") S.lief++; }
+        for (const k of r.keys) { const e = await getJSON(kv, k.name); if (!e || e.t <= from || e.t > now) continue; const v = vatSplit(e); if (!e.storno) S.n++; S.sum += v.total; S[payGroup(e)] += v.total; if (e.type === "Lieferung") S.lief++; }
         cursor = r.list_complete ? null : r.cursor;
       } while (cursor);
     }
@@ -1437,7 +1437,7 @@ async function menuAction(env, chat, isOwn, p, msgId) {
     rows.push([{ text: "✅ Alles wieder verfügbar", callback_data: "m:o:all" }], BACK);
     return tgShow(env, chat, msgId, "🥫 Ausverkauft\nOben: Teig und Baguettes. Darunter die Zutaten.\nAntippen schaltet um: ✅ = verfügbar, ⛔ = ausverkauft. Was aus ist, kann auf der Website nicht bestellt werden.\n\nAktuell aus: " + (o.out.map(outLabel).join(", ") || "nichts") + "\n\nEinzelne Gerichte per Nachricht, z. B. „hawaii aus“ / „hawaii an“.", { inline_keyboard: rows });
   }
-  if (a === "ord") return tgShow(env, chat, msgId, "🧾 Bestellungen & Rechnungen\n\n• Neue Bestellungen kommen automatisch hier rein – mit den Knöpfen ✅ Angenommen, 🍕 Fertig und 🛵 Unterwegs. Der Kunde bekommt dazu eine E-Mail.\n• Vor-Ort-Bestellung bezahlt? Unter der Bestellung auf „💶 Bar bezahlt“ oder „💳 Karte bezahlt“ tippen (oder z. B. „12 bar“ / „12 karte“ schreiben). Erst dann zählt sie zum Umsatz, und die Rechnung geht automatisch raus.\n• Online bezahlte Bestellungen haben schon eine Rechnung.\n• Rechnung nochmal schicken (z. B. Kunde hat sie nicht bekommen): „rechnung 12“ schreiben.\n• Geht eine Nachricht oder Mail mal nicht raus, versucht es das System automatisch erneut. Klappt es nach mehreren Stunden nicht, kommt hier eine Warnung.\n• Jeden Abend um 23:30 kommt der Tagesbericht.", { inline_keyboard: [BACK] });
+  if (a === "ord") return tgShow(env, chat, msgId, "🧾 Bestellungen & Rechnungen\n\n• Neue Bestellungen kommen automatisch hier rein – mit den Knöpfen ✅ Angenommen, 🍕 Fertig und 🛵 Unterwegs. Der Kunde bekommt dazu eine E-Mail.\n• Vor-Ort-Bestellung bezahlt? Unter der Bestellung auf „💶 Bar bezahlt“ oder „💳 Karte bezahlt“ tippen (oder z. B. „12 bar“ / „12 karte“ schreiben). Erst dann zählt sie zum Umsatz, und die Rechnung geht automatisch raus.\n• Online bezahlte Bestellungen haben schon eine Rechnung.\n• Rechnung nochmal schicken (z. B. Kunde hat sie nicht bekommen): „rechnung 12“ schreiben.\n• Falsch als bezahlt markiert oder Geld zurückgegeben? „storno 12“ (nur Inhaber) erstellt eine Stornorechnung und bucht den Umsatz zurück.\n• Alle Rechnungen werden automatisch im Archiv (Cloudflare R2) abgelegt: „archiv“ zeigt den Stand.\n• Geht eine Nachricht oder Mail mal nicht raus, versucht es das System automatisch erneut. Klappt es nach mehreren Stunden nicht, kommt hier eine Warnung.\n• Jeden Abend um 23:30 kommt der Tagesbericht.", { inline_keyboard: [BACK] });
   if (a === "chk") { await tgShow(env, chat, msgId, "🔍 Website wird geprüft …", { inline_keyboard: [BACK] }); const ct = await selfCheck(env, true); return tgApi(env, "sendMessage", { chat_id: chat, text: ct.slice(0, 4000), reply_markup: isOwn ? fixMarkup(env, ct) : undefined }); }
   if (a === "help") { const t = await opsCommand(env, "hilfe"); return tgShow(env, chat, msgId, t, { inline_keyboard: [BACK] }); }
   if (a === "ask" || a === "acc") {
@@ -1609,6 +1609,7 @@ async function tgProcess(env, ids, list) {
         if (ids.includes(from) && (parts[0] === "ja" || parts[0] === "nein")) out.push({ ans: parts[0], id: parts[1] });
         if (ids.includes(from) && parts[0] === "st") await setOrderStatus(env, parts[1], parts[2], from);
         if (ids.includes(from) && parts[0] === "pay" && PAY_METHODS[parts[2]]) await markPaid(env, String(parts[1] || "").toUpperCase(), from, parts[2]);
+        if (parts[0] === "sto") { const own = ownerIds(env, ids); if (!own.includes(from)) await tgApi(env, "sendMessage", { chat_id: from, text: lockedText(from) }); else if (parts[1] === "ok") await stornoDo(env, from, String(parts[2] || "").toUpperCase()); else await tgApi(env, "sendMessage", { chat_id: from, text: "Abgebrochen, nichts storniert." }); }
         const own = ownerIds(env, ids);
         if ((parts[0] === "acc" || parts[0] === "fix") && !own.includes(from)) await tgApi(env, "sendMessage", { chat_id: from, text: lockedText(from) });
         if (parts[0] === "acc" && own.includes(from)) await accessReply(env, from, parts[1], cq.message && cq.message.message_id);
@@ -1625,6 +1626,10 @@ async function tgProcess(env, ids, list) {
         // „rechnung 12“ / „12 rechnung“: Rechnung erneut senden
         const rm = raw.match(/^\/?(?:rechnung|beleg)\s+(?:nr\.?\s*|#)?(o?\d{1,6})(?:\s+(?:erneut|nochmal|neu)(?:\s+senden)?)?[.!]?$/) || raw.match(/^(?:nr\.?\s*|#)?(o?\d{1,6})\s+rechnung(?:\s+(?:erneut|nochmal|neu))?(?:\s+senden)?[.!]?$/);
         if (rm) { await resendInvoice(env, rm[1].toUpperCase(), String(u.message.chat.id)); continue; }
+        // „storno 12“ (nur Inhaber, mit Rückfrage) und „archiv“
+        const sm = raw.match(/^\/?storno\s+(?:nr\.?\s*|#)?(o?\d{1,6})[.!]?$/);
+        if (sm) { const mc0 = String(u.message.chat.id); if (ownerIds(env, ids).includes(mc0)) await stornoAsk(env, mc0, sm[1].toUpperCase()); else await tgApi(env, "sendMessage", { chat_id: mc0, text: lockedText(mc0) }); continue; }
+        if (/^\/?(archiv|rechnungsarchiv)$/.test(raw)) { await tgApi(env, "sendMessage", { chat_id: String(u.message.chat.id), text: await archiveInfo(env) }); continue; }
         const mc = String(u.message.chat.id), isOwn = ownerIds(env, ids).includes(mc);
         if (u.message.reply_to_message && String(u.message.reply_to_message.text || "").startsWith(ASK_PROMPT)) { if (isOwn) await askClaude(env, mc, u.message.text.trim()); else await tgApi(env, "sendMessage", { chat_id: mc, text: lockedText(mc) }); continue; }
         if (/^(\/start|\/menu|\/menü|start|menü|menu|🏠 menü|hauptmenü)$/.test(raw)) { await mainMenu(env, mc, isOwn); continue; }
@@ -1868,27 +1873,31 @@ function buildInvoicePdf(rec, logo) {
   addExtra("Liefergebühr" + (rec.km ? " (" + String(rec.km).replace(".", ",") + " km)" : ""), Math.round((rec.fee || 0) * 100));
   const tipC = Math.round((rec.tip || 0) * 100);
   if (tipC > 0) { if (TIP_TAXFREE) rows.push({ name: "Trinkgeld (Aufrundung)", det: [], qty: 1, unitC: tipC, totC: tipC, rate: 0 }); else addExtra("Trinkgeld (Aufrundung)", tipC); }
-  const totalC = gross[7] + gross[19] + (TIP_TAXFREE ? tipC : 0);
+  let totalC = gross[7] + gross[19] + (TIP_TAXFREE ? tipC : 0);
+  // Stornorechnung: alle Beträge negativ, Bezug auf die ursprüngliche Rechnung
+  const sto = rec.stornoOf || null;
+  if (sto) { rows.forEach((r) => { r.unitC = -r.unitC; r.totC = -r.totC; }); gross[7] = -gross[7]; gross[19] = -gross[19]; totalC = -totalC; }
+  const tipShown = sto ? -tipC : tipC;
   const header = (first) => {
     c = [];
     if (first) {
       const sl = [SELLER.owner, SELLER.street + ", " + SELLER.city, SELLER.phone, "E-Mail: " + SELLER.mail];
       if (logo) { const lh = 44, lw = (logo.w / logo.h) * lh; c.push("q " + lw.toFixed(2) + " 0 0 " + lh + " " + L + " 768 cm /Im1 Do Q"); sl.forEach((s, i) => T(s, L, 755 - i * 11.5, 8.5, false, true)); }
       else { T(SELLER.name, L, 790, 13, true); sl.forEach((s, i) => T(s, L, 775 - i * 12.5, 9, false, true)); }
-      T("RECHNUNG", R, 790, 22, true, false, true);
-      [["Rechnungsnummer", no], ["Rechnungsdatum", dfmt(inDate)], ["Leistungsdatum", dfmt(inDate)], ["Bestellt am", tfmt(rec.t)]].forEach((p, i) => { T(p[0], 400, 764 - i * 14, 9, false, true); T(p[1], R, 764 - i * 14, 10, true, false, true); });
+      T(sto ? "STORNORECHNUNG" : "RECHNUNG", R, 790, sto ? 18 : 22, true, false, true);
+      (sto ? [["Stornonummer", no], ["Datum", dfmt(inDate)], ["Storniert Rechnung", sto.no], ["Rechnung vom", dfmt(sto.date)]] : [["Rechnungsnummer", no], ["Rechnungsdatum", dfmt(inDate)], ["Leistungsdatum", dfmt(inDate)], ["Bestellt am", tfmt(rec.t)]]).forEach((p, i) => { T(p[0], 400, 764 - i * 14, 9, false, true); T(p[1], R, 764 - i * 14, 10, true, false, true); });
       T(SELLER.name + " · " + SELLER.street + " · " + SELLER.city, L, 696, 7, false, true);
       let yy = 681;
       T(rec.name || "Kunde", L, yy, 11, true);
       const cAddr = rec.type === "Lieferung" ? rec.addr : rec.billAddr || "";
       if (cAddr) cAddr.split(/\s*,\s*/).filter(Boolean).slice(0, 3).forEach((s) => { yy -= 13; T(s, L, yy, 10); });
       if (rec.invEmail) { yy -= 13; T(rec.invEmail, L, yy, 10); }
-      T("Rechnung " + no, L, 610, 13, true);
-      T("Vielen Dank für deine Bestellung. Wir berechnen dir folgende Leistungen:", L, 593, 10);
+      T((sto ? "Stornorechnung " : "Rechnung ") + no, L, 610, 13, true);
+      T(sto ? "Hiermit stornieren wir die Rechnung " + sto.no + " vom " + dfmt(sto.date) + " vollständig:" : "Vielen Dank für deine Bestellung. Wir berechnen dir folgende Leistungen:", L, 593, 10);
       y = 575;
     } else {
       T(SELLER.name, L, 800, 10, true);
-      T("Rechnung " + no + " (Fortsetzung)", R, 800, 10, false, true, true);
+      T((sto ? "Stornorechnung " : "Rechnung ") + no + " (Fortsetzung)", R, 800, 10, false, true, true);
       y = 770;
     }
     Rect(L, y - 5, R - L, 18, 0.9);
@@ -1916,13 +1925,16 @@ function buildInvoicePdf(rec, logo) {
     T("Nettobetrag " + rt + " %", 400, y, 9.5, false, false, true); T(money(net), R - 4, y, 9.5, false, false, true); y -= 13;
     T("enthaltene MwSt. " + rt + " %", 400, y, 9.5, false, false, true); T(money(vat), R - 4, y, 9.5, false, false, true); y -= 15;
   });
-  if (TIP_TAXFREE && tipC > 0) { T("Trinkgeld (nicht umsatzsteuerbar)", 400, y, 9.5, false, false, true); T(money(tipC), R - 4, y, 9.5, false, false, true); y -= 15; }
+  if (TIP_TAXFREE && tipC > 0) { T("Trinkgeld (nicht umsatzsteuerbar)", 400, y, 9.5, false, false, true); T(money(tipShown), R - 4, y, 9.5, false, false, true); y -= 15; }
   Ln(330, y + 6, R, y + 6, 0.8);
   y -= 8;
-  T("Gesamtbetrag (brutto)", 400, y, 11, true, false, true); T(money(totalC), R - 4, y, 11, true, false, true); y -= 18;
-  T((rec.paid ? "Bezahlt per Online-Zahlung am " : "Bezahlt vor Ort am ") + dfmt(rec.paidAt || inDate), 400, y, 9.5, false, false, true); T("-" + money(totalC), R - 4, y, 9.5, false, false, true); y -= 14;
-  T("Offener Betrag", 400, y, 9.5, true, false, true); T(money(0), R - 4, y, 9.5, true, false, true); y -= 30;
-  wrap("Alle Preise sind Endpreise inklusive der gesetzlichen Mehrwertsteuer (MwSt.). Der Rechnungsbetrag wurde bereits bezahlt. Das Leistungsdatum entspricht dem Rechnungsdatum.", false, 8.5, R - L).forEach((s) => { T(s, L, y, 8.5, false, true); y -= 11; });
+  T(sto ? "Stornobetrag (brutto)" : "Gesamtbetrag (brutto)", 400, y, 11, true, false, true); T(money(totalC), R - 4, y, 11, true, false, true); y -= 18;
+  if (!sto) {
+    T((rec.paid ? "Bezahlt per Online-Zahlung am " : "Bezahlt vor Ort am ") + dfmt(rec.paidAt || inDate), 400, y, 9.5, false, false, true); T("-" + money(totalC), R - 4, y, 9.5, false, false, true); y -= 14;
+    T("Offener Betrag", 400, y, 9.5, true, false, true); T(money(0), R - 4, y, 9.5, true, false, true);
+  }
+  y -= 30;
+  wrap(sto ? "Diese Stornorechnung hebt die Rechnung " + sto.no + " vom " + dfmt(sto.date) + " vollständig auf. Die Beträge enthalten die gesetzliche Mehrwertsteuer." : "Alle Preise sind Endpreise inklusive der gesetzlichen Mehrwertsteuer (MwSt.). Der Rechnungsbetrag wurde bereits bezahlt. Das Leistungsdatum entspricht dem Rechnungsdatum.", false, 8.5, R - L).forEach((s) => { T(s, L, y, 8.5, false, true); y -= 11; });
   pages.push(c);
   pages.forEach((arr, i) => {
     arr.push("0.8 w 0.55 G " + L + " 62 m " + R + " 62 l S");
@@ -2022,8 +2034,10 @@ async function sendConfirm(env, rec) {
 async function sendInvoice(env, rec) {
   const kv = env.DATA;
   try {
-    if (!env.RESEND_API_KEY || !rec || !(rec.paid || rec.cashPaid)) return;
-    if (rec.invBiz && (!rec.invEmail || rec.invCust)) return;
+    if (!rec || !(rec.paid || rec.cashPaid) || rec.pay === "wa") return;
+    const mailDone = !env.RESEND_API_KEY || (rec.invBiz && (!rec.invEmail || rec.invCust));
+    const archDone = !env.ARCHIVE || !!rec.invArch;
+    if (mailDone && archDone) return;
     if (!rec.invNo) {
       const n = await nextSeq(env, "invseq", INV_START);
       rec.invNo = "O-" + n;
@@ -2032,6 +2046,9 @@ async function sendInvoice(env, rec) {
     }
     const pdf = buildInvoicePdf(rec, await loadLogo(env)), fn = "Rechnung-" + rec.invNo + ".pdf";
     const total = ((typeof rec.amount === "number" ? rec.amount : Math.round(((rec.total || 0) + (rec.fee || 0) + (rec.tip || 0)) * 100)) / 100).toFixed(2).replace(".", ",") + " €";
+    // Archiv zuerst (P1.9): die Rechnung liegt dann sicher in R2, auch wenn der Mailversand gerade gestört ist
+    if (!archDone) { const key = await archiveInvoice(env, rec, pdf, rec.invNo, rec.invDate || rec.paidAt || Date.now(), {}); if (key) { rec.invArch = key; await setJSON(kv, "o:" + rec.id, rec, { expirationTtl: ORDER_TTL_S }); } }
+    if (!env.RESEND_API_KEY) { await setJSON(kv, "o:" + rec.id, rec, { expirationTtl: ORDER_TTL_S }); return; }
     if (!rec.invBiz) {
       const body = (rec.paid ? "Neue bezahlte Online-Bestellung" : "Bestellung mit Zahlung vor Ort, als bezahlt markiert") + (rec.no ? " (Bestellnummer " + rec.no + ")" : "") + ". Die Rechnung " + rec.invNo + " liegt als PDF an.\n\nKunde: " + rec.name + (rec.phone ? "\nTelefon: " + rec.phone : "") + "\nArt: " + rec.type + (rec.addr ? " (" + rec.addr + ")" : "") + "\nBetrag: " + total + "\nRechnung an Kunde: " + (rec.invEmail ? "ja, an " + rec.invEmail : "nein, nicht angefordert") + "\n\nBitte diese E-Mail als Buchhaltungsbeleg aufbewahren.";
       if (await sendMail(env, INV_COPY_TO, "Rechnung " + rec.invNo + ": " + (rec.paid ? "Online-Bestellung" : "Zahlung vor Ort") + (rec.no ? " Nr. " + rec.no : "") + " von " + rec.name + " (" + total + ")", body, fn, pdf)) rec.invBiz = true;
@@ -2045,6 +2062,80 @@ async function sendInvoice(env, rec) {
   } catch (e) {
     try { await kv.put("invstatus", "ausnahme"); } catch (e2) {}
   }
+}
+
+// ---------- Rechnungsarchiv (Cloudflare R2, Bucket „pizzeria-rechnungen“, Speicherort EU) – P1.9 ----------
+// Ablage: rechnungen/JJJJ/MM/<Nummer>.pdf plus <Nummer>.json (Bestelldaten). Eine abgelegte Datei wird NIE überschrieben
+// oder gelöscht – Korrekturen nur über eine Stornorechnung mit eigener Nummer (S-…). Aufbewahrungsfristen siehe docs/LEGAL_REVIEW.md.
+async function archiveInvoice(env, rec, pdf, no, date, extra) {
+  if (!env.ARCHIVE) return null;
+  try {
+    const key = "rechnungen/" + berlinDate(date).slice(0, 7).replace("-", "/") + "/" + no + ".pdf";
+    if (!(await env.ARCHIVE.head(key))) {
+      const meta = { nummer: no, datum: new Date(date).toISOString(), bestellung: String(rec.no || ""), bestellId: String(rec.id || ""), ...(extra || {}) };
+      await env.ARCHIVE.put(key, pdf, { httpMetadata: { contentType: "application/pdf" }, customMetadata: meta });
+      const data = { ...meta, archiviert: new Date().toISOString(), bestellung: { id: rec.id, no: rec.no, t: rec.t, name: rec.name, type: rec.type, addr: rec.addr, billAddr: rec.billAddr, invEmail: rec.invEmail, items: rec.items, fee: rec.fee, km: rec.km, tip: rec.tip, total: rec.total, amount: rec.amount, currency: rec.currency, paid: !!rec.paid, cashPaid: !!rec.cashPaid, payMethod: rec.payMethod || "", paidAt: rec.paidAt, invNo: rec.invNo, invDate: rec.invDate } };
+      await env.ARCHIVE.put(key.replace(/\.pdf$/, ".json"), JSON.stringify(data, null, 1), { httpMetadata: { contentType: "application/json" } });
+    }
+    return key;
+  } catch (e) {
+    console.log("Archiv-Fehler", String(e));
+    return null;
+  }
+}
+// Storno (nur Inhaber, nur Vor-Ort-Zahlungen): „storno 12“ -> Rückfrage mit Knopf -> Stornorechnung S-… mit negativen Beträgen,
+// Ablage im Archiv, Mail an Geschäftsmail (und Kunde, falls Rechnung angefordert), Gegenbuchung im Umsatzbuch.
+// Online-Zahlungen werden in Stripe erstattet (Erstattung wird dort erfasst, siehe Paket 4); die Rechnungskorrektur dafür klärt der Steuerberater.
+async function stornoAsk(env, chat, no) {
+  const say = (t, m) => tgApi(env, "sendMessage", { chat_id: chat, text: t, reply_markup: m });
+  const id = await env.DATA.get("on:" + no), rec = id && (await getJSON(env.DATA, "o:" + id));
+  if (!rec) return say("❓ Bestellung Nr. " + no + " wurde nicht gefunden.");
+  if (rec.paid) return say("ℹ️ Nr. " + no + " wurde online bezahlt. Bitte in Stripe erstatten (die Erstattung wird automatisch erfasst). Eine Stornorechnung dafür bitte mit dem Steuerberater abstimmen.");
+  if (!rec.cashPaid || !rec.invNo) return say("ℹ️ Nr. " + no + " hat noch keine Rechnung (nicht als bezahlt markiert). Ein Storno ist nicht nötig.");
+  if (rec.storno) return say("ℹ️ Rechnung " + rec.invNo + " ist schon storniert (Stornorechnung " + rec.storno.no + ").");
+  return say("Rechnung " + rec.invNo + " zu Nr. " + no + " (" + rec.name + ", " + eurC(orderCents(rec)) + ") wirklich stornieren?\nEs wird eine Stornorechnung mit eigener Nummer erstellt und der Umsatz zurückgebucht. Das lässt sich nicht rückgängig machen.", { inline_keyboard: [[{ text: "↩️ Ja, stornieren", callback_data: "sto:ok:" + no }, { text: "Abbrechen", callback_data: "sto:no:" + no }]] });
+}
+async function stornoDo(env, chat, no) {
+  const kv = env.DATA, say = (t) => tgApi(env, "sendMessage", { chat_id: chat, text: t });
+  const id = await kv.get("on:" + no), rec = id && (await getJSON(kv, "o:" + id));
+  if (!rec || rec.paid || !rec.cashPaid || !rec.invNo) return say("ℹ️ Nr. " + no + " kann nicht storniert werden.");
+  if (rec.storno) return say("ℹ️ Rechnung " + rec.invNo + " ist schon storniert (" + rec.storno.no + ").");
+  // gegen Doppelklick: Sperre für diese Bestellung
+  if (await kv.get("stolk:" + id)) return;
+  await kv.put("stolk:" + id, "1", { expirationTtl: 120 });
+  const t = Date.now(), sNo = "S-" + (await nextSeq(env, "stornoseq", 0));
+  rec.storno = { no: sNo, t, of: rec.invNo };
+  await setJSON(kv, "o:" + rec.id, rec, { expirationTtl: ORDER_TTL_S });
+  const pdf = buildInvoicePdf({ ...rec, stornoOf: { no: rec.invNo, date: rec.invDate || rec.paidAt || rec.t }, invNo: sNo, invDate: t }, await loadLogo(env));
+  const arch = await archiveInvoice(env, rec, pdf, sNo, t, { storniert: rec.invNo });
+  if (arch) rec.storno.arch = arch;
+  await addStornoLedger(env, rec, sNo, t);
+  const fn = "Stornorechnung-" + sNo + ".pdf", amount = eurC(orderCents(rec));
+  if (env.RESEND_API_KEY) {
+    if (await sendMail(env, INV_COPY_TO, "Stornorechnung " + sNo + " zu Rechnung " + rec.invNo + " (Nr. " + no + ", " + rec.name + ", −" + amount + ")", "Die Rechnung " + rec.invNo + " wurde storniert. Die Stornorechnung " + sNo + " liegt als PDF an.\n\nBitte diese E-Mail als Buchhaltungsbeleg aufbewahren.", fn, pdf)) rec.storno.biz = true;
+    if (rec.invEmail && (await sendMail(env, rec.invEmail, "Stornorechnung " + sNo + " zu deiner Rechnung " + rec.invNo, "Hallo " + rec.name + ",\n\ndeine Rechnung " + rec.invNo + " wurde storniert. Im Anhang findest du die Stornorechnung " + sNo + ".\n\nBei Fragen erreichst du uns unter 02151 4546528.\n\nPizza & Baguettehaus am Königspalast", fn, pdf))) rec.storno.cust = true;
+  }
+  await setJSON(kv, "o:" + rec.id, rec, { expirationTtl: ORDER_TTL_S });
+  return say("↩️ Rechnung " + rec.invNo + " ist storniert. Stornorechnung " + sNo + " über −" + amount + (arch ? " liegt im Archiv" : " (⚠️ Archiv nicht erreichbar)") + (rec.storno.biz ? " und ging an die Geschäftsmail" : "") + (rec.storno.cust ? " und an " + rec.invEmail : "") + ". Der Umsatz ist zurückgebucht.");
+}
+// Gegenbuchung: gleiche Positionen mit negativer Menge, Zeitpunkt = Storno (Monat der Stornierung)
+async function addStornoLedger(env, rec, sNo, t) {
+  const kv = env.DATA;
+  const key = (await kv.get("ledi:" + rec.id)) || "led:" + ymOf(rec.t) + ":" + rec.id;
+  const e = await getJSON(kv, key);
+  if (!e || (await kv.get("ledi:" + rec.id + ":storno"))) return;
+  const rev = { ...e, id: rec.id + ":storno", invNo: sNo, storno: e.invNo || rec.invNo, t, items: (e.items || []).map((x) => ({ ...x, qty: -x.qty })), fee: -(e.fee || 0), tip: -(e.tip || 0) };
+  const k = "led:" + ymOf(t) + ":" + rec.id + ":storno";
+  await setJSON(kv, k, rev, { expirationTtl: 400 * 86400 });
+  await kv.put("ledi:" + rec.id + ":storno", k, { expirationTtl: 400 * 86400 });
+}
+// „archiv“ im Bot: wie viele Rechnungen liegen für diesen und letzten Monat im Archiv
+async function archiveInfo(env) {
+  if (!env.ARCHIVE) return "🗄 Rechnungsarchiv: nicht verbunden (R2-Bindung ARCHIVE fehlt).";
+  const count = async (ym) => { let n = 0, s = 0, cursor; do { const r = await env.ARCHIVE.list({ prefix: "rechnungen/" + ym.replace("-", "/") + "/", cursor }); for (const o of r.objects || []) if (o.key.endsWith(".pdf")) { n++; if (/\/S-\d+\.pdf$/.test(o.key)) s++; } cursor = r.truncated ? r.cursor : null; } while (cursor); return [n, s]; };
+  const now = Date.now(), cur = ymOf(now), prev = ymOf(berlinEpoch(cur + "-01", "12:00") - 86400000);
+  const [a, as] = await count(cur), [b, bs] = await count(prev);
+  return "🗄 Rechnungsarchiv (Cloudflare R2, EU)\n• " + cur + ": " + a + " Belege" + (as ? " (davon " + as + " Stornos)" : "") + "\n• " + prev + ": " + b + " Belege" + (bs ? " (davon " + bs + " Stornos)" : "") + "\n\nDie Dateien liegen im Cloudflare-Konto unter R2 → pizzeria-rechnungen und werden nie überschrieben.";
 }
 
 // ---------- Logo für die Rechnung (public/logo-rechnung.jpg) ----------
@@ -2147,7 +2238,7 @@ async function monthlyReport(env, forceMonth) {
     const rows = ["Datum;Uhrzeit;Bestellnr.;Rechnungsnr.;Zahlart;Art;Brutto gesamt;darin Liefergebühr;Trinkgeld (nicht umsatzsteuerbar);Brutto 7 %;Netto 7 %;MwSt. 7 %;Brutto 19 %;Netto 19 %;MwSt. 19 %"];
     for (const e of list) {
       const v = vatSplit(e), s = S[payGroup(e)];
-      for (const o of [s, T]) { o.n++; for (const f of ["g7", "n7", "v7", "g19", "n19", "v19", "tip", "fee", "total"]) o[f] += v[f]; }
+      for (const o of [s, T]) { if (!e.storno) o.n++; for (const f of ["g7", "n7", "v7", "g19", "n19", "v19", "tip", "fee", "total"]) o[f] += v[f]; }
       rows.push([dt(e.t), tm(e.t), e.no || e.id.split(":")[1] || e.id, e.invNo || "", PAYTXT[payGroup(e)], e.type, eu(v.total), eu(v.fee), eu(v.tip), eu(v.g7), eu(v.n7), eu(v.v7), eu(v.g19), eu(v.n19), eu(v.v19)].join(";"));
       for (const x of e.items || []) {
         const rt = invRate(x), k = x.name + "|" + rt;

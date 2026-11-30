@@ -9,7 +9,7 @@ export const workerSrc = fs.readFileSync(root + "src/worker.js", "utf8");
 export const menuJson = fs.readFileSync(root + "public/menu.json", "utf8");
 
 // Alle Funktionen/Konstanten, die Tests direkt aufrufen dürfen
-const NAMES = ["checkWish", "openNow", "eventsList", "priceCart", "soldOutHit", "handleCheckout", "saveOrder", "berlinNow", "berlinDate", "berlinEpoch", "vatSplit", "addLedger", "setOrderNo", "tierFor", "markPaid", "dailyReport", "monthlyReport", "tgProcess", "payGroup", "notifyTelegram", "nextSeq", "handleRefund", "refundsIn", "claimStripeEvent", "runOutbox", "queueOpen", "resendInvoice", "parseEvents", "validateMenu"];
+const NAMES = ["checkWish", "openNow", "eventsList", "priceCart", "soldOutHit", "handleCheckout", "saveOrder", "berlinNow", "berlinDate", "berlinEpoch", "vatSplit", "addLedger", "setOrderNo", "tierFor", "markPaid", "dailyReport", "monthlyReport", "tgProcess", "payGroup", "notifyTelegram", "nextSeq", "handleRefund", "refundsIn", "claimStripeEvent", "runOutbox", "queueOpen", "resendInvoice", "parseEvents", "validateMenu", "archiveInvoice", "stornoAsk", "stornoDo", "archiveInfo", "sendInvoice", "buildInvoicePdf"];
 
 /** Feste Uhrzeit: iso = Zeitpunkt mit Zeitzone, z. B. "2026-12-07T10:00:00+01:00" */
 export function fakeDate(iso) {
@@ -81,4 +81,18 @@ export function memD1() {
     async all() { return { results: d.prepare(sql).all(...args).map(plain) }; },
   });
   return { prepare: (sql) => stmt(sql), async batch(list) { const out = []; for (const x of list) out.push(await x.run()); return out; }, sql: d };
+}
+
+/** Nachgebauter R2-Speicher (head/put/get/list wie Cloudflare R2). opts.failPut: Funktion -> true = put schlägt fehl */
+export function memR2(opts = {}) {
+  const m = new Map();
+  const toBytes = (v) => (typeof v === "string" ? new TextEncoder().encode(v) : v instanceof Uint8Array ? v : new Uint8Array(v));
+  return {
+    m,
+    opts,
+    async head(key) { const o = m.get(key); return o ? { key, size: o.body.length, customMetadata: o.customMetadata, httpMetadata: o.httpMetadata } : null; },
+    async put(key, value, o = {}) { if (opts.failPut && opts.failPut(key)) throw new Error("R2 nicht erreichbar (Test)"); m.set(key, { body: toBytes(value), customMetadata: o.customMetadata || {}, httpMetadata: o.httpMetadata || {} }); return { key }; },
+    async get(key) { const o = m.get(key); return o ? { key, customMetadata: o.customMetadata, async text() { return new TextDecoder().decode(o.body); }, async arrayBuffer() { return o.body.buffer; } } : null; },
+    async list({ prefix = "" } = {}) { return { objects: [...m.keys()].filter((k) => k.startsWith(prefix)).map((key) => ({ key, size: m.get(key).body.length })), truncated: false }; },
+  };
 }

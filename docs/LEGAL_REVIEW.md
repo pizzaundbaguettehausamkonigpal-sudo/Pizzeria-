@@ -247,7 +247,8 @@ Bitte von einer Fachperson prüfen lassen. Technische Fakten aus dem Code als Gr
   - Bestellungen/Anfragen: 30 Tage,
   - Umsatzbuch und Erstattungen: 400 Tage,
   - Kundenkonten: Löschung nach 2 Jahren ohne Nutzung.
-  - Rechnungen gehen als PDF an die Geschäftsmail. Die gesetzliche Aufbewahrung (in der Regel 8 bzw. 10 Jahre) muss dort bzw. im geplanten Rechnungsarchiv (Paket 10) sichergestellt sein.
+  - Rechnungen gehen als PDF an die Geschäftsmail und liegen **zusätzlich im Rechnungsarchiv** (Cloudflare R2, Bucket `pizzeria-rechnungen`, Speicherort EU): `rechnungen/JJJJ/MM/O-….pdf` plus Datenblatt `.json`. Das System überschreibt oder löscht dort nie etwas. Korrekturen laufen nur über Stornorechnungen (S-…).
+  - **Zu klären:** Aufbewahrungsfrist (in der Regel 8 Jahre für Buchungsbelege, 10 Jahre für Bücher/Aufzeichnungen) und ob R2 als Archiv im Sinne der GoBD reicht (z. B. Verfahrensdokumentation). Optional kann in Cloudflare unter R2 → pizzeria-rechnungen → Settings eine **Bucket-Sperre** (Bucket lock) eingerichtet werden. Dann kann auch niemand mit Zugang zum Konto die Dateien vor Ablauf der Frist löschen. Bitte erst nach Rücksprache mit dem Steuerberater einrichten, weil sie sich nicht einfach zurücknehmen lässt.
 - **Impressum nach DDG** (früher TMG): vollständig? Vertretungsberechtigte Person, Anschrift, Kontakt, USt-IdNr. bzw. Steuernummer falls vorhanden.
 
 ## 6. E-Rechnung bei Geschäftskunden
