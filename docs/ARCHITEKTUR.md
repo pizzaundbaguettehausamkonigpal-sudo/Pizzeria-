@@ -1,0 +1,69 @@
+# Aufbau des Codes
+
+Stand: 30.11.2026 (Paket 13)
+
+## Überblick
+
+```
+public/            Website (eine Seite: index.html), Speisekarte (menu.json), Bilder, Impressum, Datenschutz
+src/worker.js      Einstieg des Servers: leitet Anfragen weiter (fetch) und startet die Zeitsteuerung (scheduled)
+src/lib/*.js       Server-Funktionen nach Themen (siehe Tabelle)
+test/*.test.mjs    automatische Tests (npm test), nur mit nachgebauten Diensten
+scripts/           Hilfsskripte (npm run menu: Kopie der Speisekarte in index.html erzeugen)
+docs/              Bestandsaufnahme, Kosten, Überwachung, offene Punkte für die Inhaber
+wrangler.toml      Cloudflare-Einstellungen: Speicher (KV), Datenbank (D1), Archiv (R2), Zeitsteuerung
+```
+
+Cloudflare baut aus `src/worker.js` und allen importierten Dateien automatisch ein Paket (Wrangler). Es gibt keinen eigenen Build-Schritt.
+
+## Die Teile in `src/lib/`
+
+| Datei | Inhalt |
+|---|---|
+| `basis.js` | Grundbausteine: Konstanten, JSON/KV-Helfer, Zeit (Berlin), Formatierung |
+| `api.js` | HTTP-API (`/api/…`) und Statusadresse `/api/health` |
+| `anmeldung.js` | Anmeldung Inhaber-/Mitarbeiterbereich (Sitzung, Sperre) |
+| `oeffnung.js` | Öffnungszeiten, Wunschzeit/Vorbestellung |
+| `speisekarte.js` | Speisekarte: Prüfung (`validateMenu`) und Preisberechnung (`priceCart`) |
+| `bestellung.js` | Checkout (Stripe/vor Ort), WhatsApp-Anfragen, Bestellliste |
+| `stripe.js` | Stripe-Webhook: Zahlung, Idempotenz, Betragsprüfung, Erstattungen |
+| `google.js` | Fahrstrecke/Liefergebühr, Adressprüfung, Google-Bewertung |
+| `konten.js` | Kundenkonten (D1), Kunden-Anmeldung, Roboter-Prüfung (Turnstile) |
+| `datenbank.js` | Datenbank (D1) und atomare Zähler für Bestell-/Rechnungsnummern |
+| `versand.js` | E-Mail (Resend), Bestellbestätigung, Versand-Warteschlange |
+| `rechnung.js` | Rechnungs-PDF, Steuersätze, Rechnungsversand |
+| `archiv.js` | Rechnungsarchiv (R2) und Storno |
+| `umsatz.js` | Umsatzbuch (nur bezahlte Bestellungen), Steueraufteilung |
+| `berichte.js` | Beliebte Gerichte, Tagesbericht, Bewertungs-Mails, Monatsabrechnung |
+| `laden.js` | Steuerung im Laden: Wartezeit, Lieferung pausieren, Ausverkauft, Status-Knöpfe |
+| `telegram.js` | Telegram-Bot: Nachrichten, Hauptmenü, Befehle, Webhook, bezahlt/Rechnung |
+| `claude.js` | Claude-Fehlerbehebung und Fragen per Telegram |
+| `termine.js` | Eventtage der YAYLA Arena |
+| `rueckfrage.js` | Rückfrage „noch geöffnet?“ an Eventabenden |
+| `selbsttest.js` | Täglicher Selbsttest aller Funktionen |
+
+## Regeln für Änderungen
+
+1. **Nie direkt auf `main`.** Jede Änderung kommt auf einen eigenen Branch mit Pull Request. Online geht nur, was gemergt ist.
+2. **Tests laufen automatisch** bei jedem Pull Request (GitHub Actions):
+   - Syntax aller Dateien,
+   - die echten Module laden,
+   - **ESLint** (kein Name darf verwendet werden, der nicht importiert ist),
+   - Speisekarte aktuell,
+   - alle Tests.
+3. **Neue Funktion in einem Teil:**
+   - mit `export` versehen,
+   - im verwendenden Teil per `import { … } from "./teil.js";` einbinden.
+   - ESLint meldet Vergessenes.
+4. **Speisekarte** nur in `public/menu.json` ändern, danach `npm run menu`. Neue Gerichte nur **hinten** anfügen, weil die Warenkorb-Schlüssel an der Position hängen.
+5. **Tests lokal:** `npm test`. Die Tests setzen alle Teile zu einem Skript zusammen, damit Uhrzeit und Internet nachgebaut werden können (siehe `test/helpers.mjs`).
+
+## Daten
+
+| Wo | Was | Aufbewahrung |
+|---|---|---|
+| KV `DATA` | Bestellungen `o:…`, Umsatzbuch `led:…`, Status, Preise, Termine, Sitzungen | Bestellungen 30 Tage, Umsatzbuch 400 Tage |
+| D1 `pizzeria-kunden` | Kundenkonten, Zähler, Stripe-Ereignisse, Versand-Warteschlange | Konten: Löschung nach 2 Jahren ohne Nutzung |
+| R2 `pizzeria-rechnungen` (EU) | Rechnungen und Stornorechnungen (PDF + JSON) | dauerhaft, nie überschrieben |
+
+Alle drei liegen im Cloudflare-Konto „Abuzerkivanc31@gmail.com's Account“.

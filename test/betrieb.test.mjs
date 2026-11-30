@@ -116,9 +116,9 @@ test("/api/health: 200 wenn Speicher, Datenbank, Archiv und Zeitsteuerung laufen
   assert.doesNotMatch(JSON.stringify(r.body), /sk_|whsec|token|pin/i);
 });
 
-test("/api/health: 503 wenn die Zeitsteuerung seit 25 Minuten steht", async () => {
+test("/api/health: 503 wenn die Zeitsteuerung seit 45 Minuten steht", async () => {
   const t = new Date(NOW).getTime();
-  const w = loadWorker({ now: NOW, kv: { cronlast: String(t - 30 * 60000) }, env: { DB: memD1(), ARCHIVE: memR2() } });
+  const w = loadWorker({ now: NOW, kv: { cronlast: String(t - 50 * 60000) }, env: { DB: memD1(), ARCHIVE: memR2() } });
   const r = await health(w);
   assert.equal(r.status, 503);
   assert.equal(r.body.pruefungen.zeitsteuerung, "verzögert");
@@ -147,8 +147,8 @@ test("Selbsttest meldet eine veränderte Arena-Seite", async () => {
   assert.match(ev.d, /sieht anders aus/);
 });
 
-test("Zeitsteuerung schreibt den Herzschlag nur alle 10 Minuten", async () => {
-  for (const [iso, expect] of [["2026-12-07T10:10:00+01:00", true], ["2026-12-07T10:12:00+01:00", false]]) {
+test("Zeitsteuerung schreibt den Herzschlag nur alle 20 Minuten", async () => {
+  for (const [iso, expect] of [["2026-12-07T10:20:00+01:00", true], ["2026-12-07T10:10:00+01:00", false]]) {
     const w = loadWorker({ now: iso, kv: {} });
     const waits = [];
     w.env.DATA.list = async () => ({ keys: [], list_complete: true });

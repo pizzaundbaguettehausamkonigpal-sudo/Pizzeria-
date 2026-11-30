@@ -13,6 +13,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node --check src/worker.js
+      - run: for f in src/worker.js src/lib/*.js; do node --check "$f"; done
+      - run: node -e "import('./src/worker.js').then(m=>{if(typeof m.default.fetch!=='function')process.exit(1)})"
+      - run: npx -y eslint@9.17.0 src
       - run: node scripts/sync-menu.mjs --check
       - run: node --test "test/*.test.mjs"
