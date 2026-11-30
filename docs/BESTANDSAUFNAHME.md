@@ -22,9 +22,9 @@ Dieses Dokument ist Schritt 1 des Upgrade-Auftrags. Es beschreibt, was es wirkli
 | Tagesbericht, Bewertungs-Mails | `dailyReport`, `reviewMails` | Der Tagesbericht gilt erst nach erfolgreicher Zustellung als erledigt (Paket 5). Bewertungs-Mails: Tages-Schlüssel weiterhin vorab |
 | Telegram: Benachrichtigung + Status-Knöpfe | `notifyTelegram`, `setOrderStatus` | bei Ausfall automatische Wiederholung über die Versand-Warteschlange (Paket 5) |
 | Telegram: Hauptmenü, Rechte, Webhook | `mainMenu`, `menuAction`, `tgWebhook`, `ownerIds` | vollständig |
-| Arena-Termine | `refreshEvents`, `parseEvents` | Ein leerer erfolgreicher Abruf wird nicht von einem Fehler unterschieden (P2.3) |
+| Arena-Termine | `refreshEvents`, `parseEvents` | Gestörte oder veränderte Monate behalten die bekannten Termine, Warnung per Telegram (Paket 11) |
 | Öffnungsstatus + Rückfrage an Eventabenden | `computeStatus` (Website), `runAsk`, neu `openNow` | Regeln jetzt auch im Backend (P0.2) |
-| Selbsttest + Claude-Fehlerbehebung (PR, Freigabe, Verwerfen, Rückgängig) | `selfCheck`, `claudeFix`, `prDecision`, `claudeReply` | vollständig. Der Selbsttest prüft Erreichbarkeit statt ganzer Abläufe (P2.2) |
+| Selbsttest + Claude-Fehlerbehebung (PR, Freigabe, Verwerfen, Rückgängig) | `selfCheck`, `claudeFix`, `prDecision`, `claudeReply` | vollständig. Selbsttest prüft zusätzlich Öffnungszeiten/Vorbestellung, Rechnungs-PDF und Archiv; `/api/health` für externe Überwachung (Paket 11) |
 | Inhaber-/Mitarbeiter-PIN | `handleApi` | PIN nur noch bei der Anmeldung, danach Sitzung (12 Std.); Sperre nach 5 Fehlversuchen je Gerät bzw. 40 insgesamt (Paket 7). Mitarbeiter dürfen Preise ändern; **so gewollt** (Entscheidung vom 30.11.2026) |
 | Turnstile | `humanOk` | vollständig |
 | Speisekarte | `public/menu.json` ist die Quelle; die Kopie in index.html wird mit `npm run menu` erzeugt, die Seite lädt menu.json beim Start nach; Prüfung `validateMenu` (Paket 8) |
@@ -95,7 +95,7 @@ Dieses Dokument ist Schritt 1 des Upgrade-Auftrags. Es beschreibt, was es wirkli
 | 8 | P0.3 Speisekarte aus einer Quelle | Website lädt menu.json, Validierung, Cent-Beträge | **erledigt** (PR) |
 | 9 | P1.5–P1.8 | Felder für Allergene, Pfand, Steuerkategorie; Trinkgeld/Aufstockung | **technisch erledigt** (PR); Daten der Inhaber offen, siehe `docs/LEGAL_REVIEW.md` |
 | 10 | P1.9 Rechnungsarchiv (R2) | Archiv, Stornoprozess | **erledigt** (PR); R2 aktiviert am 30.11.2026, Bucket `pizzeria-rechnungen` (EU) |
-| 11 | P2.1–P2.4 | Demo-Modus nur bewusst, besserer Selbsttest, robustere Termine, Anleitung externe Überwachung | offen |
+| 11 | P2.1–P2.4 | Demo-Modus nur bewusst, besserer Selbsttest, robustere Termine, Anleitung externe Überwachung | **erledigt** (PR), Anleitung `docs/MONITORING.md` |
 | 12 | P2.5, P2.6 | Handy-Ansicht, Barrierefreiheit | offen |
 | 13 | P3.1, P3.3, P3.4 | Modularisierung, Testumgebung, Kostenübersicht | offen |
 | 14 | Abschluss | Abschlussdokumentation + Anleitung für die Inhaberin | offen |
