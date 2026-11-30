@@ -10,6 +10,7 @@ import { handleStripeWebhook } from "./stripe.js";
 import { adminLogin, adminLogout, adminSession } from "./anmeldung.js";
 import { tgWebhook } from "./telegram.js";
 import { claudeReply } from "./claude.js";
+import { loadMenu, menuAdmin } from "./karte.js";
 
 // Für die externe Überwachung (z. B. UptimeRobot, siehe docs/MONITORING.md): GET /api/health
 // Antwort 200 = alles in Ordnung, 503 = etwas Wichtiges fehlt. Keine geheimen Daten, nur kurze Prüfungen (Speicher, Datenbank, Archiv,
@@ -48,6 +49,7 @@ export async function handleApi(req, env) {
       return json(s);
     }
     if (path === "/prices") return json((await getJSON(kv, "prices")) || {});
+    if (path === "/menu") return json(await loadMenu(env)); // geltende Speisekarte (Grundkarte + Änderungen der Inhaberin)
     if (path === "/events") return json((await getJSON(kv, "events")) || {});
     if (path === "/rating") return json((await getJSON(kv, "rating")) || {});
     if (path === "/ops") { const o = await getOps(env); return json({ wait: o.wait || null, delOff: !!o.delOff, out: o.out || [] }); }
@@ -111,6 +113,10 @@ export async function handleApi(req, env) {
       if (!(score >= 0 && score <= 10) || !(count >= 1 && count <= 1000000)) return json({ error: "invalid" }, 400);
       await setJSON(kv, "rating", { score: score.toFixed(1).replace(".", ","), count, updated: Date.now() });
       return json({ ok: true });
+    }
+    if (path === "/menu/admin" || path === "/menu/save") {
+      if (!isOwner) return json({ error: "forbidden" }, 403);
+      return menuAdmin(env, path, b);
     }
     if (path === "/customers/list") {
       if (!isOwner) return json({ error: "forbidden" }, 403);

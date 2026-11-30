@@ -3,6 +3,7 @@
 import { ORDER_TTL_S, getJSON, setJSON } from "./basis.js";
 import { sendMail } from "./versand.js";
 import { tgApi } from "./telegram.js";
+import { loadMenu } from "./karte.js";
 
 // ---------- Steuerung im Laden per Telegram: Wartezeit, Lieferung pausieren, Ausverkauft ----------
 export async function getOps(env) { return (await getJSON(env.DATA, "ops")) || {}; }
@@ -12,7 +13,10 @@ export const SPECIAL_OUT = { __p28: "großer Pizzateig (28 cm)", __p24: "kleiner
 export const outLabel = (t) => SPECIAL_OUT[t] || t;
 
 export function soldOutHit(menu, cart, out) {
-  if (!out || !out.length || !Array.isArray(cart)) return "";
+  if (!Array.isArray(cart)) return "";
+  const hidden = Array.isArray(menu.HIDDEN) ? menu.HIDDEN : [];
+  for (const l of cart) { const [c, i] = String((l && l.key) || "").split("|"); if (hidden.includes(c + "|" + i)) { const it = menu.MENU[c] && menu.MENU[c].items[Number(i)]; return (it && it[0]) || "Gericht"; } }
+  if (!out || !out.length) return "";
   const hit = (s) => out.some((t) => String(s || "").toLowerCase().includes(t));
   for (const l of cart) {
     const [c, i] = String((l && l.key) || "").split("|");
@@ -45,7 +49,7 @@ export async function opsCommand(env, raw) {
   if (m) {
     const term = m[1].replace(/^(die|der|das) /, "");
     let menu = null;
-    try { menu = await (await env.ASSETS.fetch(new URL("/menu.json", "https://pizzeria-koenigspalast.de"))).json(); } catch (e) {}
+    try { menu = await loadMenu(env); } catch (e) {}
     const names = [];
     if (menu) { for (const c of Object.values(menu.MENU)) for (const it of c.items) if (it[0].toLowerCase().includes(term)) names.push(it[0]); for (const tp of menu.TOPS) if (tp[0].toLowerCase().includes(term)) names.push(tp[0] + " (Zutat)"); }
     if (menu && !names.length) return "❓ Nichts auf der Karte passt zu „" + term + "“. Bitte so schreiben, wie es auf der Karte steht, z. B. „sucuk aus“.";

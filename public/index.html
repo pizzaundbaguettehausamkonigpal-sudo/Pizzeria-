@@ -191,6 +191,22 @@ dialog button{min-height:40px}
 .opts label small{font-size:12.5px}
 input[type=checkbox],input[type=radio]{width:20px;height:20px;accent-color:var(--gold);flex:none}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
+/* ===== Speisekarten-Editor (Inhaber) ===== */
+.me-top{position:sticky;top:0;z-index:2;background:var(--card);padding:18px 18px 10px;border-bottom:1px solid var(--line)}
+.me-head{display:flex;justify-content:space-between;align-items:center;gap:10px}.me-head h3{margin:0}
+.me-hint{font-size:.86rem;color:var(--mute);margin:8px 0}
+.me-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.me-tools #me-search{flex:1;min-width:160px;margin:0}.me-tools select{margin:0}
+.me-only{display:inline-flex;gap:6px;align-items:center;font-size:.88rem;color:var(--mute)}
+.me-list{padding:6px 18px 110px}
+.me-cat{margin:18px 0 8px;display:flex;justify-content:space-between;align-items:center;gap:8px}.me-cat h4{margin:0;color:var(--gold)}
+.me-it{border:1px solid var(--line);border-radius:14px;padding:12px;margin:8px 0;background:#1b1b1f}
+.me-it.off{opacity:.55}.me-it.chg{border-color:var(--gold)}
+.me-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.me-row input[type=text]{flex:1;min-width:150px;margin:0}
+.me-badge{font-size:.72rem;border-radius:999px;padding:2px 8px;border:1px solid var(--line);color:var(--mute)}.me-badge.g{color:var(--gold);border-color:var(--gold)}
+.me-pr{display:grid;grid-template-columns:auto 1fr 1fr;gap:6px 8px;align-items:center;margin-top:8px;font-size:.86rem}.me-pr input{margin:0!important;padding:7px 9px!important;max-width:110px}
+.me-al{margin-top:8px;font-size:.86rem}.me-al summary{cursor:pointer;color:var(--mute)}.me-al .opts{margin-top:6px}
+@media (max-width:600px){.me-top{position:static}}
+.me-bar{position:sticky;bottom:0;background:var(--card);border-top:1px solid var(--line);padding:12px 18px;display:flex;gap:10px;align-items:center;justify-content:flex-end}.me-bar .msg{flex:1;margin:0}
 </style>
 <link rel="icon" href="/favicon.ico" sizes="48x48">
 <link rel="icon" type="image/png" href="/favicon.png" sizes="192x192">
@@ -483,6 +499,7 @@ input[type=checkbox],input[type=radio]{width:20px;height:20px;accent-color:var(-
       <button class="btn ghost" id="owner-orders">📋 Bestellanfragen ansehen</button>
       <button class="btn ghost" id="owner-custs">👥 Kundenkonten ansehen</button>
       <button class="btn ghost" id="owner-prices">💶 Preise anpassen</button>
+      <button class="btn ghost" id="owner-menu">📖 Speisekarte bearbeiten</button>
       <button class="btn ghost" id="owner-logout">Abmelden</button>
     </div>
   </div>
@@ -499,6 +516,16 @@ input[type=checkbox],input[type=radio]{width:20px;height:20px;accent-color:var(-
     <button class="btn ghost" id="ord-close">Schließen</button>
   </div>
   <div class="msg" id="ord-msg"></div>
+</dialog>
+
+<dialog id="menued" class="full" aria-labelledby="me-title">
+  <div class="me-top">
+    <div class="me-head"><h3 id="me-title">📖 Speisekarte bearbeiten</h3><button class="btn ghost" id="me-close" type="button">Schließen</button></div>
+    <p class="me-hint">Hier siehst du alles, was ihr anbietet. Ändere Namen, Beschreibung und Preise, blende Gerichte aus oder füge neue hinzu. <b>Gespeichert wird erst mit „Speichern“</b>, dann gilt alles sofort auf der Website. Gerichte werden nie gelöscht, nur ausgeblendet. So bleiben alte Bestellungen und „Nochmal bestellen“ richtig.</p>
+    <div class="me-tools"><input type="text" inputmode="search" id="me-search" placeholder="Gericht suchen …" aria-label="Gericht suchen"><select id="me-cat" aria-label="Kategorie wählen"></select><label class="me-only"><input type="checkbox" id="me-changed"> nur geänderte</label></div>
+  </div>
+  <div id="me-list" class="me-list"></div>
+  <div class="me-bar"><span class="msg" id="me-msg" role="status" aria-live="polite"></span><button class="btn wa" id="me-save" type="button">Speichern</button></div>
 </dialog>
 
 <dialog id="prices">
@@ -639,6 +666,7 @@ let MENU={
 let ORDER=["pizza","broetchen","baguette","pommes","bowl","salate","getraenke"];
 let ALLERGENS={"A":"Glutenhaltiges Getreide","B":"Krebstiere","C":"Eier","D":"Fisch","E":"Erdnüsse","F":"Soja","G":"Milch (einschließlich Laktose)","H":"Schalenfrüchte (Nüsse)","I":"Sellerie","J":"Senf","K":"Sesamsamen","L":"Schwefeldioxid und Sulfite","M":"Lupinen","N":"Weichtiere"};
 let INFO={};
+let HIDDEN=[];
 /* ===== ENDE SPEISEKARTE ===== */
 
 /* ===== PREISE (Standard + Änderungen vom Inhaber) ===== */
@@ -689,7 +717,7 @@ function infoNote(){let all=0,done=0,used=new Set();ORDER.forEach(ck=>MENU[ck].i
 function renderMenu(){
   document.getElementById("menu").innerHTML=infoNote()+ORDER.map(ck=>{
     const C=MENU[ck];
-    return `<div class="cat" id="cat-${ck}"><h3>${C.title}</h3>${C.note?`<p class="note">${C.note}</p>`:""}<div class="catgrid${C.pics&&C.pics.length?"":" one"}"><div><div class="items">${C.items.map((it,i)=>`<div class="it"><div><b>${it[0]}</b>${it[1]?`<small>${it[1]}</small>`:""}${infoHtml(ck,i)}</div><div class="buy">${it[2].map((_,si)=>{const k=`${ck}|${i}|${si}`;return `<button class="add" data-key="${k}">${C.sizes?C.sizes[si]+" · ":""}${eur(basePrice(k))}<span>＋</span></button>`}).join("")}</div></div>`).join("")}</div>${chips(C.chips)}</div>${C.pics&&C.pics.length?pics(C.pics):""}</div></div>`;
+    return `<div class="cat" id="cat-${ck}"><h3>${C.title}</h3>${C.note?`<p class="note">${C.note}</p>`:""}<div class="catgrid${C.pics&&C.pics.length?"":" one"}"><div><div class="items">${C.items.map((it,i)=>HIDDEN.includes(ck+"|"+i)?"":`<div class="it"><div><b>${it[0]}</b>${it[1]?`<small>${it[1]}</small>`:""}${infoHtml(ck,i)}</div><div class="buy">${it[2].map((_,si)=>{const k=`${ck}|${i}|${si}`;return `<button class="add" data-key="${k}">${C.sizes?C.sizes[si]+" · ":""}${eur(basePrice(k))}<span>＋</span></button>`}).join("")}</div></div>`).join("")}</div>${chips(C.chips)}</div>${C.pics&&C.pics.length?pics(C.pics):""}</div></div>`;
   }).join("");
   $("mnav").innerHTML=ORDER.map(ck=>`<button data-go="${ck}">${MENU[ck].title.replace(/ \(.*\)/,"")}</button>`).join("");
 }
@@ -947,7 +975,8 @@ let lastMode=priceMode();
 renderMenu();
 setInterval(()=>{const m=priceMode();if(m!==lastMode){lastMode=m;renderMenu();renderCart()}},30000);
 /* Speisekarte: Quelle ist /menu.json (damit rechnet auch der Server). Weicht sie von der Kopie oben ab, wird sie übernommen. */
-fetch("/menu.json",{cache:"no-cache"}).then(r=>r.ok?r.json():null).then(j=>{if(!j||!j.MENU||!Array.isArray(j.ORDER)||!Array.isArray(j.TOPS)||!Array.isArray(j.SAUCES)||!j.ADDON)return;if(JSON.stringify([j.SAUCES,j.TOPS,j.ADDON,j.MENU,j.ORDER,j.ALLERGENS||{},j.INFO||{}])===JSON.stringify([SAUCES,TOPS,ADDON,MENU,ORDER,ALLERGENS,INFO]))return;SAUCES=j.SAUCES;TOPS=j.TOPS;ADDON=j.ADDON;MENU=j.MENU;ORDER=j.ORDER;ALLERGENS=j.ALLERGENS||{};INFO=j.INFO||{};CART=CART.filter(x=>{try{return !!itemOf(x.key)}catch(e){return false}});renderMenu();renderCart();persist()}).catch(()=>{});
+window.reloadMenu=()=>fetch("/api/menu",{cache:"no-cache"}).then(r=>r.ok&&(r.headers.get("content-type")||"").includes("json")?r.json():fetch("/menu.json",{cache:"no-cache"}).then(x=>x.ok?x.json():null)).catch(()=>fetch("/menu.json",{cache:"no-cache"}).then(x=>x.ok?x.json():null)).then(j=>{if(!j||!j.MENU||!Array.isArray(j.ORDER)||!Array.isArray(j.TOPS)||!Array.isArray(j.SAUCES)||!j.ADDON)return;if(JSON.stringify([j.SAUCES,j.TOPS,j.ADDON,j.MENU,j.ORDER,j.ALLERGENS||{},j.INFO||{},j.HIDDEN||[]])===JSON.stringify([SAUCES,TOPS,ADDON,MENU,ORDER,ALLERGENS,INFO,HIDDEN]))return;SAUCES=j.SAUCES;TOPS=j.TOPS;ADDON=j.ADDON;MENU=j.MENU;ORDER=j.ORDER;ALLERGENS=j.ALLERGENS||{};INFO=j.INFO||{};HIDDEN=j.HIDDEN||[];CART=CART.filter(x=>{try{return !!itemOf(x.key)&&!HIDDEN.includes(x.key.split("|").slice(0,2).join("|"))}catch(e){return false}});renderMenu();renderCart();persist()}).catch(()=>{});
+reloadMenu();
 (async()=>{
   // Läuft die Netlify-Funktion? Dann gelten Status, Preise und Termine für alle Besucher.
   await detectApi();
@@ -1256,6 +1285,60 @@ try{const j=await (await fetch("/api/ordno?id="+encodeURIComponent(o.id)+"&t="+e
 bar.innerHTML='<b>Deine Bestellung '+esc(String(j.no))+':</b> '+(L[j.st||""]||L[""])+'<button type="button" aria-label="Ausblenden">✕</button>';bar.hidden=false;bar.querySelector("button").onclick=()=>{store.del(K);bar.hidden=true}}catch(e){}}
 window.trackOrder=(id,no,trk)=>{if(!id)return;store.set(K,{id,no,trk:trk||"",at:Date.now()});tick()};
 tick();setInterval(tick,30000);
+})();
+/* ===== Speisekarten-Editor (nur Inhaber) =====
+   Grundkarte (menu.json) bleibt unverändert; gespeichert werden nur die Änderungen (Server prüft alles noch einmal). */
+(()=>{
+const D=$("menued"),L=$("me-list"),M=$("me-msg");let B=null,ROWS=null,PRX={},dirty=false;
+const num=v=>{const n=parseFloat(String(v).replace(",","."));return isFinite(n)?Math.round(n*100)/100:NaN};
+const fmt=n=>typeof n==="number"?n.toFixed(2).replace(".",","):"";
+const sizesOf=c=>B.MENU[c].sizes||[""];
+function build(ov){const r={};for(const c of B.ORDER){const C=B.MENU[c],list=[];const all=C.items.concat((ov.added||{})[c]||[]);all.forEach((it,i)=>{const k=c+"|"+i,base=i<C.items.length,o=(ov.items||{})[k]||{},inf=Object.assign({},(B.INFO||{})[k]||{},(ov.info||{})[k]||{});
+ const d=it[2].map((p,s)=>base&&PRX[k+"|"+s]&&typeof PRX[k+"|"+s].d==="number"?PRX[k+"|"+s].d:p),e=it[3].map((p,s)=>base&&PRX[k+"|"+s]&&typeof PRX[k+"|"+s].e==="number"?PRX[k+"|"+s].e:p);
+ list.push({k,c,i,base,orig:base?{name:it[0],desc:it[1],d:it[2].slice(),e:it[3].slice()}:null,name:o.name||it[0],desc:typeof o.desc==="string"?o.desc:it[1],hidden:!!o.hidden||(B.HIDDEN||[]).includes(k),d,e,al:Array.isArray(inf.allergens)?inf.allergens.slice():null,add:inf.additives||""})});r[c]=list}return r}
+function changed(x){if(!x.base)return true;const o=x.orig;return x.name!==o.name||x.desc!==o.desc||x.hidden||x.d.some((p,s)=>p!==o.d[s])||x.e.some((p,s)=>p!==o.e[s])}
+async function load(){M.textContent="Lade Speisekarte …";L.innerHTML="";const r=await post("/menu/admin",{sess:OPIN});if(r.status===401||r.status===403){D.close();lost();dlg.showModal();return}const j=await r.json();B=j.base;PRX=j.prices||{};ROWS=build(j.ov||{});dirty=false;
+ $("me-cat").innerHTML='<option value="">Alle Kategorien</option>'+B.ORDER.map(c=>'<option value="'+esc(c)+'">'+esc(B.MENU[c].title)+'</option>').join("");render();M.textContent=""}
+function itemHtml(x){const sz=sizesOf(x.c),al=Object.keys(B.ALLERGENS||{});
+ return '<div class="me-it'+(x.hidden?" off":"")+(changed(x)&&x.base?" chg":"")+'" data-k="'+x.k+'">'
+ +'<div class="me-row"><input type="text" data-f="name" value="'+esc(x.name)+'" aria-label="Name"><label class="me-only"><input type="checkbox" data-f="hidden"'+(x.hidden?"":" checked")+'> sichtbar</label>'
+ +(x.base?(changed(x)?'<span class="me-badge g">geändert</span><button class="lnk" type="button" data-reset>↺ zurücksetzen</button>':''):'<span class="me-badge g">neu</span>')+'</div>'
+ +'<div class="me-row" style="margin-top:6px"><input type="text" data-f="desc" value="'+esc(x.desc)+'" placeholder="Beschreibung (optional)" aria-label="Beschreibung"></div>'
+ +'<div class="me-pr"><span></span><small>Mo–Fr 7–14:30</small><small>sonst</small>'+sz.map((n,s)=>'<span>'+(n?esc(n):"Preis")+'</span><input inputmode="decimal" data-p="d" data-s="'+s+'" value="'+fmt(x.d[s])+'" aria-label="Preis '+esc(n)+' Mo–Fr"><input inputmode="decimal" data-p="e" data-s="'+s+'" value="'+fmt(x.e[s])+'" aria-label="Preis '+esc(n)+' sonst">').join("")+'</div>'
+ +'<details class="me-al"><summary>Allergene & Zusatzstoffe'+(x.al?": "+(x.al.length?esc(x.al.join(", ")):"keine der 14"):" (nicht angegeben)")+'</summary>'
+ +'<label class="me-only"><input type="checkbox" data-f="alon"'+(x.al?" checked":"")+'> Angaben geprüft (aus Rezept/Lieferant)</label><div class="opts">'+al.map(a=>'<label title="'+esc(B.ALLERGENS[a])+'"><input type="checkbox" data-a="'+a+'"'+(x.al&&x.al.includes(a)?" checked":"")+(x.al?"":" disabled")+'> '+a+' '+esc(B.ALLERGENS[a])+'</label>').join("")+'</div>'
+ +'<input type="text" data-f="add" value="'+esc(x.add)+'" placeholder="Zusatzstoffe, z. B. mit Farbstoff" aria-label="Zusatzstoffe" style="margin-top:6px"></details></div>'}
+function render(){const q=$("me-search").value.trim().toLowerCase(),cat=$("me-cat").value,only=$("me-changed").checked;let h="";
+ for(const c of B.ORDER){if(cat&&cat!==c)continue;const rows=ROWS[c].filter(x=>(!q||(x.name+" "+x.desc).toLowerCase().includes(q))&&(!only||changed(x)||x.al));if(!rows.length&&(q||only))continue;
+  h+='<div class="me-cat"><h4>'+esc(B.MENU[c].title)+' <small style="color:var(--mute)">('+ROWS[c].filter(x=>!x.hidden).length+' sichtbar)</small></h4><button class="btn ghost" type="button" data-addc="'+c+'">＋ Neues Gericht</button></div>'+rows.map(itemHtml).join("")}
+ L.innerHTML=h||"<p>Nichts gefunden.</p>"}
+const rowOf=el=>{const k=el.closest("[data-k]").dataset.k,[c]=k.split("|");return ROWS[c].find(x=>x.k===k)};
+L.addEventListener("input",e=>{const t=e.target,x=t.closest("[data-k]")&&rowOf(t);if(!x)return;dirty=true;
+ if(t.dataset.f==="name")x.name=t.value;else if(t.dataset.f==="desc")x.desc=t.value;else if(t.dataset.f==="add")x.add=t.value;else if(t.dataset.p)x[t.dataset.p][+t.dataset.s]=num(t.value);M.textContent="Nicht gespeicherte Änderungen"});
+L.addEventListener("change",e=>{const t=e.target,x=t.closest("[data-k]")&&rowOf(t);if(!x)return;dirty=true;
+ if(t.dataset.f==="hidden"){x.hidden=!t.checked;t.closest(".me-it").classList.toggle("off",x.hidden)}
+ else if(t.dataset.f==="alon"){x.al=t.checked?(x.al||[]):null;t.closest(".me-al").querySelectorAll("[data-a]").forEach(b=>{b.disabled=!t.checked;if(!t.checked)b.checked=false})}
+ else if(t.dataset.a){x.al=[...t.closest(".me-al").querySelectorAll("[data-a]:checked")].map(b=>b.dataset.a)}M.textContent="Nicht gespeicherte Änderungen"});
+L.addEventListener("click",e=>{const a=e.target.closest("[data-addc]");if(a){const c=a.dataset.addc,n=sizesOf(c).length,i=ROWS[c].length;ROWS[c].push({k:c+"|"+i,c,i,base:false,orig:null,name:"",desc:"",hidden:false,d:Array(n).fill(NaN),e:Array(n).fill(NaN),al:null,add:""});dirty=true;render();const el=L.querySelector('[data-k="'+c+"|"+i+'"] input');if(el)el.focus();return}
+ const r=e.target.closest("[data-reset]");if(r){const x=rowOf(r),o=x.orig;Object.assign(x,{name:o.name,desc:o.desc,hidden:false,d:o.d.slice(),e:o.e.slice()});dirty=true;render()}});
+["me-search","me-cat","me-changed"].forEach(id=>$(id).addEventListener(id==="me-search"?"input":"change",render));
+$("me-save").onclick=async()=>{const ov={items:{},added:{},info:{}},prices={};for(const k in PRX)if(/^addon\|/.test(k))prices[k]=PRX[k];
+ for(const c of B.ORDER)for(const x of ROWS[c]){
+  if(x.d.some(isNaN)||x.e.some(isNaN)){M.textContent="Bitte bei „"+(x.name||"neues Gericht")+"“ alle Preise eintragen.";return}
+  if(!x.name.trim()){M.textContent="Ein Gericht in „"+B.MENU[c].title+"“ hat keinen Namen.";return}
+  if(x.base){const o=x.orig,it={};if(x.name!==o.name)it.name=x.name;if(x.desc!==o.desc)it.desc=x.desc;if(x.hidden)it.hidden=true;if(Object.keys(it).length)ov.items[x.k]=it;
+   x.d.forEach((p,s)=>{if(p!==o.d[s]||x.e[s]!==o.e[s])prices[x.k+"|"+s]={d:p,e:x.e[s]}})}
+  else{(ov.added[c]=ov.added[c]||[]).push([x.name,x.desc,x.d,x.e]);if(x.hidden)ov.items[x.k]={hidden:true}}
+  if(x.al||x.add.trim())ov.info[x.k]=Object.assign(x.al?{allergens:x.al}:{},x.add.trim()?{additives:x.add.trim()}:{})}
+ M.textContent="Speichere …";$("me-save").disabled=true;
+ try{const r=await post("/menu/save",{sess:OPIN,ov,prices});const j=await r.json().catch(()=>({}));
+  if(r.status===401){D.close();lost();dlg.showModal();return}
+  if(!r.ok){M.textContent="Nicht gespeichert: "+((j.errors||[]).join(" · ")||"Fehler");return}
+  dirty=false;M.textContent="✅ Gespeichert. Die Website zeigt die Änderungen jetzt.";PR=prices;if(window.reloadMenu)reloadMenu();await load();M.textContent="✅ Gespeichert. Die Website zeigt die Änderungen jetzt."}
+ catch(e){M.textContent="Speichern nicht möglich. Bitte Internet prüfen."}finally{$("me-save").disabled=false}};
+$("me-close").onclick=()=>{if(dirty&&!confirm("Es gibt nicht gespeicherte Änderungen. Trotzdem schließen?"))return;D.close()};
+$("owner-menu").onclick=()=>{dlg.close();D.showModal();load().catch(()=>{M.textContent="Laden nicht möglich."})};
+const _os3=ownerShow;ownerShow=function(l){_os3(l);$("owner-menu").hidden=ROLE!=="owner"||!STATUS_API};
 })();
 /* Dialoge benennen (Barrierefreiheit) */
 document.querySelectorAll("dialog").forEach(d=>{if(d.hasAttribute("aria-labelledby")||d.hasAttribute("aria-label"))return;const h=d.querySelector("h1,h2,h3,h4,[id$='-title'],[id$='-t']");if(h){if(!h.id)h.id=d.id+"-name";d.setAttribute("aria-labelledby",h.id)}else d.setAttribute("aria-label",({"menu-dlg":"Speisekarte",opt:"Auswahl",cart:"Warenkorb",fulfil:"Abholung oder Lieferung",paid:"Bestellung",owner:"Inhaberbereich"})[d.id]||"Fenster")});

@@ -42,6 +42,7 @@ export function validateMenu(m) {
       }
     });
   }
+  if (m.HIDDEN !== undefined && (!Array.isArray(m.HIDDEN) || !m.HIDDEN.every((k) => { const [c, i] = String(k).split("|"); return m.MENU[c] && m.MENU[c].items[+i]; }))) E.push("HIDDEN: nur vorhandene Gerichte (kategorie|nummer)");
   // Zusatzangaben je Artikel (P1.5, P1.6, P1.8) – werden von den Inhabern gepflegt, nie erfunden. Fehlt ein Eintrag, gilt „keine Angabe“.
   // INFO["kategorie|index"] = { allergens: ["A","G"], additives: "1, 2", pfand: 0.25, vat: 7 | 19 }
   if (m.ALLERGENS !== undefined && (typeof m.ALLERGENS !== "object" || Array.isArray(m.ALLERGENS))) E.push("ALLERGENS muss ein Objekt {Kürzel: Name} sein");

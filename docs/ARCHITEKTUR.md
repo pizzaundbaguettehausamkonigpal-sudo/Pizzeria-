@@ -25,6 +25,7 @@ Cloudflare baut aus `src/worker.js` und allen importierten Dateien automatisch e
 | `anmeldung.js` | Anmeldung Inhaber-/Mitarbeiterbereich (Sitzung, Sperre) |
 | `oeffnung.js` | Öffnungszeiten, Wunschzeit/Vorbestellung |
 | `speisekarte.js` | Speisekarte: Prüfung (`validateMenu`) und Preisberechnung (`priceCart`) |
+| `karte.js` | Speisekarten-Editor der Inhaberin: Änderungen (KV `menuov`) über `menu.json` legen (`loadMenu`), prüfen, speichern |
 | `bestellung.js` | Checkout (Stripe/vor Ort), WhatsApp-Anfragen, Bestellliste |
 | `stripe.js` | Stripe-Webhook: Zahlung, Idempotenz, Betragsprüfung, Erstattungen |
 | `google.js` | Fahrstrecke/Liefergebühr, Adressprüfung, Google-Bewertung |
@@ -55,7 +56,7 @@ Cloudflare baut aus `src/worker.js` und allen importierten Dateien automatisch e
    - mit `export` versehen,
    - im verwendenden Teil per `import { … } from "./teil.js";` einbinden.
    - ESLint meldet Vergessenes.
-4. **Speisekarte** nur in `public/menu.json` ändern, danach `npm run menu`. Neue Gerichte nur **hinten** anfügen, weil die Warenkorb-Schlüssel an der Position hängen.
+4. **Speisekarte:** Die Grundkarte steht in `public/menu.json` (danach `npm run menu`). Alltägliche Änderungen macht die Inhaberin im **Speisekarten-Editor** im Inhaberbereich: Sie liegen in KV `menuov` und werden beim Laden darübergelegt (`/api/menu`, `loadMenu`). Neue Gerichte nur **hinten** anfügen, weil die Warenkorb-Schlüssel an der Position hängen.
 5. **Tests lokal:** `npm test`. Die Tests setzen alle Teile zu einem Skript zusammen, damit Uhrzeit und Internet nachgebaut werden können (siehe `test/helpers.mjs`).
 
 ## Daten

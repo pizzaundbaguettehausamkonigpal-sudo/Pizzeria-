@@ -9,6 +9,7 @@ import { getOps, soldOutHit } from "./laden.js";
 import { acctFromToken, loyalCount, saveAcctFromOrder } from "./konten.js";
 import { priceCart } from "./speisekarte.js";
 import { notifyTelegram } from "./telegram.js";
+import { loadMenu } from "./karte.js";
 
 export const addrPartsOf = (b) => { const a = b && b.addrParts && typeof b.addrParts === "object" ? b.addrParts : {}; return { street: str(a.street, 100), hnr: str(a.hnr, 12), plz: str(a.plz, 5), city: str(a.city, 60) }; };
 
@@ -74,7 +75,7 @@ export async function saveOrder(b, req, env) {
 export async function waPricing(env, req, b, lief, addr) {
   const out = { lines: null, total: 0, items: null, fee: 0, km: 0, feeOpen: false };
   try {
-    const menu = await (await env.ASSETS.fetch(new URL("/menu.json", req.url))).json();
+    const menu = await loadMenu(env);
     const PR = ((await getJSON(env.DATA, "prices")) || {}).prices || {};
     const pm = await getJSON(env.DATA, "pmode");
     const mode = lief ? "e" : pm && pm.until > Date.now() && (pm.mode === "d" || pm.mode === "e") ? pm.mode : autoMode();
@@ -150,7 +151,7 @@ export async function handleCheckout(b, req, env) {
   // Sofortbestellung (ohne Wunschzeit) nur, wenn der Laden jetzt wirklich geöffnet ist – auch bei direkten API-Aufrufen
   if (!wt.time && !wt.date && !(await openNow(env))) return json({ error: "closed" }, 409);
   // Preise serverseitig nachrechnen
-  const menu = await (await env.ASSETS.fetch(new URL("/menu.json", req.url))).json();
+  const menu = await loadMenu(env);
   const PRd = await getJSON(kv, "prices");
   const PR = (PRd && PRd.prices) || {};
   const pm = await getJSON(kv, "pmode");
