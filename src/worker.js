@@ -110,11 +110,28 @@ async function shortHash(s) {
 
 const okMail = (s) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(s || ""));
 // Fortlaufende Bestellnummern: online bezahlt O1, O2 ...; Zahlung vor Ort und WhatsApp-Anfragen 1, 2 ...
-async function setOrderNo(kv, rec, online) {
+// Zähler (Bestell- und Rechnungsnummern) atomar in D1: zwei gleichzeitige Bestellungen bekommen nie dieselbe Nummer.
+// Beim ersten Aufruf übernimmt D1 den bisherigen Stand aus KV und zählt nahtlos weiter. KV bleibt als Spiegel/Rückfall.
+async function nextSeq(env, name, start) {
+  const kv = env.DATA;
+  const kvVal = Number(await kv.get(name)) || start;
+  let n = 0;
+  if (env.DB) {
+    try {
+      const D = await db(env);
+      await D.prepare("INSERT OR IGNORE INTO counters (name, val) VALUES (?, ?)").bind(name, kvVal).run();
+      const r = await D.prepare("UPDATE counters SET val = MAX(val, ?) + 1 WHERE name = ? RETURNING val").bind(kvVal, name).first();
+      n = Number(r && r.val) || 0;
+    } catch (e) { console.log("Zähler-Fehler (D1), Rückfall auf KV", String(e)); }
+  }
+  if (!n) n = kvVal + 1;
+  await kv.put(name, String(n));
+  return n;
+}
+async function setOrderNo(env, rec, online) {
+  const kv = env.DATA;
   if (rec.no) return rec.no;
-  const key = online ? "ordseq_o" : "ordseq";
-  const n = (Number(await kv.get(key)) || 0) + 1;
-  await kv.put(key, String(n));
+  const n = await nextSeq(env, online ? "ordseq_o" : "ordseq", 0);
   rec.no = (online ? "O" : "") + n;
   await kv.put("on:" + rec.no, rec.id, { expirationTtl: ORDER_TTL_S });
   return rec.no;
@@ -284,7 +301,8 @@ async function dailyReport(env) {
       if (o.pay === "vorort" && !o.cashPaid && !o.paid && !(await kv.get("led:" + ymOf(o.t) + ":" + o.id))) { open++; openSum += Math.round(((o.total || 0) + (o.fee || 0) + (o.tip || 0)) * 100); }
     }
     const eu = (c) => (c / 100).toFixed(2).replace(".", ",") + " €";
-    const text = "📊 Tagesbericht " + new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", day: "2-digit", month: "2-digit" }).format(new Date(now)) + "\n\nBezahlter Umsatz über die Website: " + eu(S.sum) + " (" + S.n + " Bestellungen)\n• online bezahlt: " + eu(S.online) + "\n• vor Ort bar: " + eu(S.bar) + "\n• vor Ort Karte: " + eu(S.karte) + (S.vorort ? "\n• vor Ort, Zahlart nicht angegeben: " + eu(S.vorort) : "") + "\n• davon Lieferungen: " + S.lief + (wa ? "\n\nWhatsApp-Anfragen: " + wa + " (kein Umsatz, werden nicht gezählt)" : "") + (open ? "\n\n🧾 Offen: " + open + " Vor-Ort-Bestellung(en) über " + eu(openSum) + " noch nicht als bezahlt markiert." : "") + "\n\nErstattungen in Stripe sind hier noch nicht abgezogen.";
+    const refs = await refundsIn(kv, from, now), refSum = refs.reduce((a, e) => a + (e.amount || 0), 0);
+    const text = "📊 Tagesbericht " + new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", day: "2-digit", month: "2-digit" }).format(new Date(now)) + "\n\nBezahlter Umsatz über die Website: " + eu(S.sum) + " (" + S.n + " Bestellungen)\n• online bezahlt: " + eu(S.online) + "\n• vor Ort bar: " + eu(S.bar) + "\n• vor Ort Karte: " + eu(S.karte) + (S.vorort ? "\n• vor Ort, Zahlart nicht angegeben: " + eu(S.vorort) : "") + "\n• davon Lieferungen: " + S.lief + (wa ? "\n\nWhatsApp-Anfragen: " + wa + " (kein Umsatz, werden nicht gezählt)" : "") + (open ? "\n\n🧾 Offen: " + open + " Vor-Ort-Bestellung(en) über " + eu(openSum) + " noch nicht als bezahlt markiert." : "") + (refs.length ? "\n\n↩️ Erstattungen über Stripe: −" + eu(refSum) + " (" + refs.length + "), im Umsatz oben NICHT abgezogen. Nach Erstattungen: " + eu(S.sum - refSum) : "");
     for (const cid of await tgRecipients(env)) await tgApi(env, "sendMessage", { chat_id: cid, text });
     await kv.put("dayrep_last", String(now));
   } catch (e) { console.log("Tagesbericht-Fehler", String(e)); }
@@ -349,7 +367,7 @@ async function saveOrder(b, req, env) {
     phone: str(String(b.phone || "").replace(/[^\d+ ]/g, ""), 20),
     pay: "wa",
   };
-  await setOrderNo(kv, rec, false);
+  await setOrderNo(env, rec, false);
   await setJSON(kv, "o:" + id, rec, { expirationTtl: ORDER_TTL_S });
   await sendConfirm(env, rec);
   await saveAcctFromOrder(env, b.token, { name, phone: rec.phone, ...(lief ? addrPartsOf(b) : {}), fulfil: rec.type, cart: cartOf(b.cart) }, rec);
@@ -371,6 +389,8 @@ async function db(env) {
       env.DB.prepare("CREATE TABLE IF NOT EXISTS cust_orders (id INTEGER PRIMARY KEY AUTOINCREMENT, cid INTEGER NOT NULL, order_id TEXT NOT NULL UNIQUE, no TEXT, t INTEGER NOT NULL, type TEXT, pay TEXT, total REAL, lines TEXT, cart TEXT)"),
       env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_sess_cid ON sessions(cid)"),
       env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_co_cid ON cust_orders(cid, t)"),
+      env.DB.prepare("CREATE TABLE IF NOT EXISTS counters (name TEXT PRIMARY KEY, val INTEGER NOT NULL)"),
+      env.DB.prepare("CREATE TABLE IF NOT EXISTS stripe_events (id TEXT PRIMARY KEY, type TEXT, t INTEGER NOT NULL)"),
     ]);
     dbInit = true;
   }
@@ -727,7 +747,7 @@ async function handleCheckout(b, req, env) {
   const lines = priced.lines.map((x) => `${x.qty}x ${x.name} – ${eurS(x.unit * x.qty)}` + x.det.map((d) => `\n   ${d}`).join("") + (x.note ? `\n   Anmerkung: ${x.note}` : ""));
   if (vorOrt) {
     const rec = { id, t: t0, name, type: lief ? "Lieferung" : "Abholung", addr, time: wt.time, date: wt.date, review: !!b.review, loyal, note: str(b.note, 500), lines, total: priced.sum, fee, km, tip, driveMin, email: mail, invEmail, billAddr, phone, items: priced.lines.map((x) => ({ key: x.key, name: x.name, det: x.det, note: x.note, qty: x.qty, unit: x.unit, cat: x.cat, desc: x.desc })), paid: false, pay: "vorort" };
-    await setOrderNo(kv, rec, false);
+    await setOrderNo(env, rec, false);
     await setJSON(kv, `o:${id}`, rec, { expirationTtl: ORDER_TTL_S });
     // Kein Umsatz beim Eingang: gebucht wird erst, wenn die Bestellung als bezahlt markiert ist (markPaid)
     await notifyTelegram(env, rec);
@@ -839,17 +859,61 @@ async function handleStripeWebhook(req, env) {
   if (!(await verifyStripe(raw, req.headers.get("stripe-signature"), env.STRIPE_WEBHOOK_SECRET))) return json({ error: "sig" }, 400);
   let ev;
   try { ev = JSON.parse(raw); } catch (e) { return json({ error: "json" }, 400); }
+  // Jedes Stripe-Ereignis nur einmal verarbeiten (Stripe schickt bei Zeitüberschreitung erneut).
+  // Schlägt die Verarbeitung fehl, wird die Markierung zurückgenommen und Stripe bekommt 500 -> erneuter Versuch.
+  const claim = await claimStripeEvent(env, ev);
+  if (!claim) return json({ received: true, duplicate: true });
+  try {
+    await processStripeEvent(env, ev);
+  } catch (e) {
+    console.log("Stripe-Webhook-Fehler", String(e));
+    await releaseStripeEvent(env, ev);
+    return json({ error: "retry" }, 500);
+  }
+  return json({ received: true });
+}
+async function claimStripeEvent(env, ev) {
+  if (!ev || !ev.id) return true;
+  if (env.DB) {
+    try {
+      const r = await (await db(env)).prepare("INSERT OR IGNORE INTO stripe_events (id, type, t) VALUES (?, ?, ?)").bind(String(ev.id), String(ev.type || ""), Date.now()).run();
+      return !!(r && r.meta && r.meta.changes);
+    } catch (e) { console.log("Stripe-Ereignis D1-Fehler, Rückfall auf KV", String(e)); }
+  }
+  if (await env.DATA.get("sev:" + ev.id)) return false;
+  await env.DATA.put("sev:" + ev.id, "1", { expirationTtl: 30 * 86400 });
+  return true;
+}
+async function releaseStripeEvent(env, ev) {
+  try { if (env.DB) await (await db(env)).prepare("DELETE FROM stripe_events WHERE id = ?").bind(String(ev.id)).run(); } catch (e) {}
+  try { await env.DATA.delete("sev:" + ev.id); } catch (e) {}
+}
+const eurC = (c) => ((Number(c) || 0) / 100).toFixed(2).replace(".", ",") + " €";
+async function tgAll(env, text) {
+  try { if (env.TELEGRAM_BOT_TOKEN) for (const cid of await tgRecipients(env)) await tgApi(env, "sendMessage", { chat_id: cid, text }); } catch (e) {}
+}
+// Erwarteter Betrag einer Bestellung in Cent (Warenwert + Liefergebühr + Aufstockung)
+const orderCents = (r) => Math.round(((r.total || 0) + (r.fee || 0) + (r.tip || 0)) * 100);
+async function processStripeEvent(env, ev) {
   const kv = env.DATA;
+  if (ev.type === "charge.refunded") return handleRefund(env, (ev.data && ev.data.object) || {});
   if (ev.type === "checkout.session.completed" || ev.type === "checkout.session.async_payment_succeeded") {
     const s = (ev.data && ev.data.object) || {};
     const id = s.metadata && s.metadata.order_id;
     const phone = str((s.customer_details && s.customer_details.phone) || "", 40);
     if (id && s.payment_status === "paid" && !(await kv.get(`o:${id}`))) {
       const pend = await getJSON(kv, `p:${id}`);
+      const pi = typeof s.payment_intent === "string" ? s.payment_intent : (s.payment_intent && s.payment_intent.id) || "";
       const rec = pend
         ? { ...pend, paid: true, paidAt: Date.now(), amount: s.amount_total, phone: pend.phone || phone }
         : { id, t: Date.now(), name: str((s.customer_details && s.customer_details.name) || "Unbekannt", 80), type: "Abholung", addr: "", time: "", note: "Bestelldetails fehlen, bitte in Stripe prüfen", lines: ["(Bezahlte Bestellung, Details siehe Stripe)"], total: (s.amount_total || 0) / 100, fee: 0, km: 0, paid: true, paidAt: Date.now(), phone };
-      await setOrderNo(kv, rec, true);
+      rec.currency = String(s.currency || "").toLowerCase();
+      if (pi) { rec.pi = pi; await kv.put("pi:" + pi, id, { expirationTtl: 400 * 86400 }); }
+      // Betrag und Währung prüfen: Abweichung wird nicht verschwiegen, sondern markiert und sofort gemeldet
+      const bad = rec.currency !== "eur" ? "Währung " + (rec.currency || "?").toUpperCase() + " statt EUR" : pend && s.amount_total !== orderCents(pend) ? "bezahlt " + eurC(s.amount_total) + ", erwartet " + eurC(orderCents(pend)) : "";
+      if (bad) rec.payCheck = bad;
+      await setOrderNo(env, rec, true);
+      if (bad) await tgAll(env, "⚠️ Achtung: Online-Zahlung zu Bestellung Nr. " + rec.no + " (" + rec.name + ") passt nicht: " + bad + ".\nBitte in Stripe prüfen, bevor die Bestellung rausgeht.");
       await setJSON(kv, `o:${id}`, rec, { expirationTtl: ORDER_TTL_S });
       if (pend) await kv.delete(`p:${id}`);
       if ((await notifyTelegram(env, rec)) === "ok") { rec.tgDone = true; await setJSON(kv, `o:${id}`, rec, { expirationTtl: ORDER_TTL_S }); }
@@ -864,7 +928,38 @@ async function handleStripeWebhook(req, env) {
       { const fin = await getJSON(kv, "o:" + id); if (fin && fin.cid) await addCustOrder(env, fin.cid, fin, fin.cart); }
     }
   }
-  return json({ received: true });
+}
+// Erstattung in Stripe (ganz oder teilweise): wird getrennt erfasst ("ref:<Monat>:…"), das Umsatzbuch bleibt unverändert.
+// charge.amount_refunded ist der Gesamtbetrag bisher; gebucht wird nur der neue Teil (mehrfache Meldungen zählen nicht doppelt).
+async function handleRefund(env, ch) {
+  const kv = env.DATA;
+  if (!ch.id) return;
+  const pi = typeof ch.payment_intent === "string" ? ch.payment_intent : (ch.payment_intent && ch.payment_intent.id) || "";
+  const id = (pi && (await kv.get("pi:" + pi))) || (ch.metadata && ch.metadata.order_id) || "";
+  const totalRef = Number(ch.amount_refunded) || 0;
+  const prev = Number(await kv.get("refc:" + ch.id)) || 0;
+  const delta = totalRef - prev;
+  if (delta <= 0) return;
+  const rec = id ? await getJSON(kv, "o:" + id) : null;
+  const now = Date.now();
+  const e = { id, charge: ch.id, no: (rec && rec.no) || "", invNo: (rec && rec.invNo) || "", t: now, amount: delta, total: totalRef, full: !!ch.refunded, currency: String(ch.currency || "").toLowerCase() };
+  await setJSON(kv, "ref:" + ymOf(now) + ":" + ch.id + ":" + totalRef, e, { expirationTtl: 400 * 86400 });
+  await kv.put("refc:" + ch.id, String(totalRef), { expirationTtl: 400 * 86400 });
+  if (rec) { rec.refunded = totalRef; await setJSON(kv, "o:" + id, rec, { expirationTtl: ORDER_TTL_S }); }
+  await tgAll(env, "↩️ Erstattung über Stripe: " + eurC(delta) + (e.full ? " (vollständig)" : " (teilweise)") + (e.no ? " zu Bestellung Nr. " + e.no : "") + (rec ? " (" + rec.name + ")" : "") + (e.invNo ? ", Rechnung " + e.invNo : "") + ".\nDie Erstattung erscheint getrennt im Tages- und Monatsbericht." + (e.invNo ? " Für die Rechnung ggf. eine Korrektur/Storno mit dem Steuerberater klären." : ""));
+}
+// Erstattungen eines Zeitraums (Cent), für Berichte
+async function refundsIn(kv, from, to) {
+  const out = [];
+  for (const ym of [...new Set([ymOf(from), ymOf(to)])]) {
+    let cursor;
+    do {
+      const r = await kv.list({ prefix: "ref:" + ym + ":", cursor, limit: 1000 });
+      for (const k of r.keys) { const e = await getJSON(kv, k.name); if (e && e.t > from && e.t <= to) out.push(e); }
+      cursor = r.list_complete ? null : r.cursor;
+    } while (cursor);
+  }
+  return out.sort((a, b) => a.t - b.t);
 }
 
 async function handleApi(req, env) {
@@ -1684,8 +1779,7 @@ async function sendInvoice(env, rec) {
     if (!env.RESEND_API_KEY || !rec || !(rec.paid || rec.cashPaid)) return;
     if (rec.invBiz && (!rec.invEmail || rec.invCust)) return;
     if (!rec.invNo) {
-      const n = (Number(await kv.get("invseq")) || INV_START) + 1;
-      await kv.put("invseq", String(n));
+      const n = await nextSeq(env, "invseq", INV_START);
       rec.invNo = "O-" + n;
       rec.invDate = rec.paidAt || Date.now();
       await setJSON(kv, "o:" + rec.id, rec, { expirationTtl: ORDER_TTL_S });
@@ -1819,7 +1913,10 @@ async function monthlyReport(env, forceMonth) {
     const arts = ["Artikel;MwSt.-Satz;Menge;Umsatz brutto;Netto;MwSt."].concat(Object.values(art).sort((a, b) => b.g - a.g).map((a) => { const n = Math.round(a.g / (1 + a.rate / 100)); return [a.name, a.rate + " %", a.qty, eu(a.g), eu(n), eu(a.g - n)].join(";"); }));
     const block = (title, s) => title + ": " + s.n + " Bestellungen, Umsatz brutto " + eu(s.total) + " €\n  Speisen und anteilige Liefergebühr 7 %: brutto " + eu(s.g7) + " €, netto " + eu(s.n7) + " €, MwSt. " + eu(s.v7) + " €\n  Getränke und anteilige Liefergebühr 19 %: brutto " + eu(s.g19) + " €, netto " + eu(s.n19) + " €, MwSt. " + eu(s.v19) + " €\n  Liefergebühren gesamt " + eu(s.fee) + " € (in den Steuersätzen enthalten), Trinkgeld (nicht umsatzsteuerbar) " + eu(s.tip) + " €\n  MwSt. gesamt: " + eu(s.v7 + s.v19) + " €";
     const [yy, mm] = ym.split("-");
-    const text = "Umsatzaufstellung " + mm + "/" + yy + " (Bestellungen über die Website)\n\n" + block("GESAMT", T) + "\n\n" + block("Online bezahlt (Stripe)", S.online) + "\n\n" + block("Vor Ort bar bezahlt", S.bar) + "\n\n" + block("Vor Ort mit Karte bezahlt", S.karte) + (S.vorort.n ? "\n\n" + block("Vor Ort bezahlt, Zahlart nicht angegeben (auch ältere Buchungen)", S.vorort) : "") + "\n\nIm Anhang: alle Bestellungen einzeln und alle Artikel mit Steuersatz (CSV-Dateien, mit Excel zu öffnen). Vor-Ort-Zahlungen bitte mit der Kasse abgleichen.\n\nHinweise: Rückerstattungen in Stripe sind nicht abgezogen. Bestellungen per WhatsApp oder Telefon sind nicht enthalten. Vor-Ort-Bestellungen zählen erst, wenn sie im Telegram-Bot als bezahlt markiert sind, mit dem Datum der Zahlung (Buchungen vor dieser Umstellung wurden noch beim Eingang gezählt). Steuersätze: Speisen 7 %, Getränke 19 %, Liefergebühr anteilig; Trinkgeld als nicht umsatzsteuerbar behandelt (bitte vom Steuerberater prüfen lassen).";
+    const mFrom = berlinEpoch(ym + "-01", "00:00") - 1, mTo = berlinEpoch(berlinDate(berlinEpoch(ym + "-01", "12:00") + 32 * 86400000).slice(0, 8) + "01", "00:00") - 1;
+    const refs = (await refundsIn(kv, mFrom, mTo)).filter((e) => ymOf(e.t) === ym), refSum = refs.reduce((a, e) => a + (e.amount || 0), 0);
+    const refTxt = refs.length ? "\n\nErstattungen über Stripe in diesem Monat: " + refs.length + ", zusammen " + eu(refSum) + " €. Sie sind in den Beträgen oben NICHT abgezogen (die Steuerkorrektur bitte mit dem Steuerberater klären):\n" + refs.map((e) => "  " + dt(e.t) + "  " + eu(e.amount) + " €" + (e.full ? " (vollständig)" : " (teilweise)") + (e.no ? ", Bestellung " + e.no : "") + (e.invNo ? ", Rechnung " + e.invNo : "") + ", Stripe " + e.charge).join("\n") : "";
+    const text = "Umsatzaufstellung " + mm + "/" + yy + " (Bestellungen über die Website)\n\n" + block("GESAMT", T) + "\n\n" + block("Online bezahlt (Stripe)", S.online) + "\n\n" + block("Vor Ort bar bezahlt", S.bar) + "\n\n" + block("Vor Ort mit Karte bezahlt", S.karte) + (S.vorort.n ? "\n\n" + block("Vor Ort bezahlt, Zahlart nicht angegeben (auch ältere Buchungen)", S.vorort) : "") + "\n\nIm Anhang: alle Bestellungen einzeln und alle Artikel mit Steuersatz (CSV-Dateien, mit Excel zu öffnen). Vor-Ort-Zahlungen bitte mit der Kasse abgleichen." + refTxt + "\n\nHinweise: Erstattungen sind getrennt aufgeführt und oben nicht abgezogen. Bestellungen per WhatsApp oder Telefon sind nicht enthalten. Vor-Ort-Bestellungen zählen erst, wenn sie im Telegram-Bot als bezahlt markiert sind, mit dem Datum der Zahlung (Buchungen vor dieser Umstellung wurden noch beim Eingang gezählt). Steuersätze: Speisen 7 %, Getränke 19 %, Liefergebühr anteilig; Trinkgeld als nicht umsatzsteuerbar behandelt (bitte vom Steuerberater prüfen lassen).";
     const csv = (s) => b64(new TextEncoder().encode(String.fromCharCode(65279) + s));
     let custCsv = "";
     try { if (env.DB) { const D = await db(env); const cr = await D.prepare("SELECT id, email, name, phone, street, hnr, plz, city, created, last_seen FROM customers ORDER BY id").all(); const q = (v) => '"' + String(v == null ? "" : v).replace(/"/g, '""') + '"'; custCsv = ["Nr.;E-Mail;Name;Telefon;Straße;Nr.;PLZ;Ort;Konto seit;Zuletzt aktiv"].concat((cr.results || []).map((c) => [c.id, c.email, c.name, c.phone, c.street, c.hnr, c.plz, c.city, dt(c.created), dt(c.last_seen)].map(q).join(";"))).join("\r\n"); } } catch (e) {}
