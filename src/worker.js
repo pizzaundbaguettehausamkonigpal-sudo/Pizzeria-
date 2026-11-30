@@ -199,7 +199,7 @@ async function opsCommand(env, raw) {
   const save = () => setJSON(kv, "ops", ops);
   const t = raw.replace(/\s+/g, " ").trim();
   const status = () => "Aktueller Stand:\n⏱ Wartezeit: " + (ops.wait ? ops.wait + " Minuten" : "normal") + "\n🛵 Lieferung: " + (ops.delOff ? "PAUSIERT" : "an") + "\n⛔ Ausverkauft: " + ((ops.out || []).map(outLabel).join(", ") || "nichts");
-  if (/^(hilfe|befehle|\/start|\/help)$/.test(t)) return "Am einfachsten: „/start“ schreiben oder unten auf „🏠 Menü“ tippen – dann geht alles per Knopf.\n\nOder per Nachricht:\n• „wartezeit 45“ – Zubereitungszeit auf 45 Minuten setzen (gilt für Lieferzeit-Mails)\n• „wartezeit normal“ – zurück auf normal\n• „lieferung aus“ / „lieferung an“ – Lieferung pausieren oder wieder an\n• „sucuk aus“ – alles mit Sucuk ausverkauft\n• „sucuk an“ – wieder verfügbar\n• „alles an“ – nichts mehr ausverkauft\n• „12 bezahlt“ – Vor-Ort-Bestellung 12 als bezahlt markieren\n• „status“ – aktueller Stand\n• „check“ – alle Funktionen der Website jetzt prüfen\n• „/start“ – Hauptmenü mit Knöpfen\n• „zugänge“ – alle Dienste und Zugänge (nur Inhaber)\n• „id“ – eigene Chat-ID anzeigen\n• „frage …“ – Claude etwas zur Website fragen, z. B. „frage Wie ändere ich einen Preis?“ (nur Inhaber-Chat)";
+  if (/^(hilfe|befehle|\/start|\/help)$/.test(t)) return "Am einfachsten: „/start“ schreiben oder unten auf „🏠 Menü“ tippen – dann geht alles per Knopf.\n\nOder per Nachricht:\n• „wartezeit 45“ – Zubereitungszeit auf 45 Minuten setzen (gilt für Lieferzeit-Mails)\n• „wartezeit normal“ – zurück auf normal\n• „lieferung aus“ / „lieferung an“ – Lieferung pausieren oder wieder an\n• „sucuk aus“ – alles mit Sucuk ausverkauft\n• „sucuk an“ – wieder verfügbar\n• „alles an“ – nichts mehr ausverkauft\n• „12 bar“ / „12 karte“ – Vor-Ort-Bestellung 12 als bar bzw. mit Karte bezahlt markieren (oder Knopf unter der Bestellung)\n• „12 bezahlt“ – als bezahlt markieren, ohne Zahlart\n• „status“ – aktueller Stand\n• „check“ – alle Funktionen der Website jetzt prüfen\n• „/start“ – Hauptmenü mit Knöpfen\n• „zugänge“ – alle Dienste und Zugänge (nur Inhaber)\n• „id“ – eigene Chat-ID anzeigen\n• „frage …“ – Claude etwas zur Website fragen, z. B. „frage Wie ändere ich einen Preis?“ (nur Inhaber-Chat)";
   if (t === "status") return status();
   let m = t.match(/^warte?zeit:? (\d{1,3})(?: ?min(?:uten)?)?$/);
   if (m) { const n = Number(m[1]); if (n < 10 || n > 180) return "Bitte eine Wartezeit zwischen 10 und 180 Minuten angeben."; ops.wait = n; await save(); return "⏱ Wartezeit ist jetzt " + n + " Minuten. Kunden sehen das auf der Website und in der Lieferzeit-Mail."; }
@@ -267,19 +267,24 @@ async function dailyReport(env) {
     if (!env.TELEGRAM_BOT_TOKEN || bn.m < 23 * 60 + 30 || (await kv.get("dayrep:" + today))) return;
     await kv.put("dayrep:" + today, "1", { expirationTtl: 3 * 86400 });
     const from = Number(await kv.get("dayrep_last")) || berlinEpoch(today, "00:00");
-    const S = { n: 0, sum: 0, on: 0, vo: 0, lief: 0 };
+    const S = { n: 0, sum: 0, online: 0, bar: 0, karte: 0, vorort: 0, lief: 0 };
     for (const ym of [...new Set([ymOf(from), ymOf(now)])]) {
       let cursor;
       do {
         const r = await kv.list({ prefix: "led:" + ym + ":", cursor, limit: 1000 });
-        for (const k of r.keys) { const e = await getJSON(kv, k.name); if (!e || e.t <= from || e.t > now) continue; const v = vatSplit(e); S.n++; S.sum += v.total; if (e.pay === "online") S.on += v.total; else S.vo += v.total; if (e.type === "Lieferung") S.lief++; }
+        for (const k of r.keys) { const e = await getJSON(kv, k.name); if (!e || e.t <= from || e.t > now) continue; const v = vatSplit(e); S.n++; S.sum += v.total; S[payGroup(e)] += v.total; if (e.type === "Lieferung") S.lief++; }
         cursor = r.list_complete ? null : r.cursor;
       } while (cursor);
     }
-    let open = 0, wa = 0;
-    for (const o of await listOrders(kv)) { if (o.t <= from || o.t > now) continue; if (o.pay === "wa") wa++; else if (o.pay === "vorort" && o.invEmail && !o.cashPaid) open++; }
+    // Offene Posten: Vor-Ort-Bestellungen der letzten 30 Tage, die noch nicht als bezahlt markiert sind (zählen NICHT zum Umsatz)
+    let open = 0, openSum = 0, wa = 0;
+    for (const o of await listOrders(kv)) {
+      if (o.pay === "wa") { if (o.t > from && o.t <= now) wa++; continue; }
+      // Altbestellungen (vor der Umstellung schon beim Eingang gebucht) gelten nicht als offen
+      if (o.pay === "vorort" && !o.cashPaid && !o.paid && !(await kv.get("led:" + ymOf(o.t) + ":" + o.id))) { open++; openSum += Math.round(((o.total || 0) + (o.fee || 0) + (o.tip || 0)) * 100); }
+    }
     const eu = (c) => (c / 100).toFixed(2).replace(".", ",") + " €";
-    const text = "📊 Tagesbericht " + new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", day: "2-digit", month: "2-digit" }).format(new Date(now)) + "\n\n" + S.n + " Bestellungen über die Website: " + eu(S.sum) + "\n• online bezahlt: " + eu(S.on) + "\n• Zahlung vor Ort: " + eu(S.vo) + "\n• davon Lieferungen: " + S.lief + (wa ? "\n• WhatsApp-Anfragen: " + wa : "") + (open ? "\n\n🧾 " + open + " Vor-Ort-Bestellung(en) mit Rechnungswunsch noch nicht als bezahlt markiert." : "");
+    const text = "📊 Tagesbericht " + new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", day: "2-digit", month: "2-digit" }).format(new Date(now)) + "\n\nBezahlter Umsatz über die Website: " + eu(S.sum) + " (" + S.n + " Bestellungen)\n• online bezahlt: " + eu(S.online) + "\n• vor Ort bar: " + eu(S.bar) + "\n• vor Ort Karte: " + eu(S.karte) + (S.vorort ? "\n• vor Ort, Zahlart nicht angegeben: " + eu(S.vorort) : "") + "\n• davon Lieferungen: " + S.lief + (wa ? "\n\nWhatsApp-Anfragen: " + wa + " (kein Umsatz, werden nicht gezählt)" : "") + (open ? "\n\n🧾 Offen: " + open + " Vor-Ort-Bestellung(en) über " + eu(openSum) + " noch nicht als bezahlt markiert." : "") + "\n\nErstattungen in Stripe sind hier noch nicht abgezogen.";
     for (const cid of await tgRecipients(env)) await tgApi(env, "sendMessage", { chat_id: cid, text });
     await kv.put("dayrep_last", String(now));
   } catch (e) { console.log("Tagesbericht-Fehler", String(e)); }
@@ -724,7 +729,7 @@ async function handleCheckout(b, req, env) {
     const rec = { id, t: t0, name, type: lief ? "Lieferung" : "Abholung", addr, time: wt.time, date: wt.date, review: !!b.review, loyal, note: str(b.note, 500), lines, total: priced.sum, fee, km, tip, driveMin, email: mail, invEmail, billAddr, phone, items: priced.lines.map((x) => ({ key: x.key, name: x.name, det: x.det, note: x.note, qty: x.qty, unit: x.unit, cat: x.cat, desc: x.desc })), paid: false, pay: "vorort" };
     await setOrderNo(kv, rec, false);
     await setJSON(kv, `o:${id}`, rec, { expirationTtl: ORDER_TTL_S });
-    await addLedger(env, rec);
+    // Kein Umsatz beim Eingang: gebucht wird erst, wenn die Bestellung als bezahlt markiert ist (markPaid)
     await notifyTelegram(env, rec);
     await sendConfirm(env, rec);
     await saveAcctFromOrder(env, b.token, acctData, rec);
@@ -807,7 +812,7 @@ async function notifyTelegram(env, rec) {
       rec.note ? "\nAnmerkung: " + rec.note : "",
       "",
       (rec.paid ? "Gesamt bezahlt: " : "Zu zahlen bei Abholung/Lieferung (bar oder Karte): ") + eurS(total) + (rec.fee ? " (inkl. " + eurS(rec.fee) + " Liefergebühr)" : ""),
-      !rec.paid && rec.invEmail && rec.no ? "\n🧾 Rechnung angefordert. Sobald bezahlt ist, hier „" + rec.no + " bezahlt“ schreiben, dann geht die Rechnung an den Kunden." : "",
+      !rec.paid && rec.no ? "\n💶 Sobald bezahlt ist, unten auf „Bar bezahlt“ oder „Karte bezahlt“ tippen (oder „" + rec.no + " bezahlt“ schreiben). Erst dann zählt die Bestellung zum Umsatz." + (rec.invEmail ? " Die angeforderte Rechnung geht dann an den Kunden." : "") : "",
     ].filter((x, i, a) => x !== "" || (a[i - 1] !== "" && i > 0)).join("\n").slice(0, 4000);
     // Mehrere Empfänger: TELEGRAM_CHAT_ID darf eine Liste sein (Komma getrennt)
     const ids = String(chat).split(/[\s,;]+/).filter(Boolean);
@@ -816,7 +821,7 @@ async function notifyTelegram(env, rec) {
       const r = await fetch("https://api.telegram.org/bot" + env.TELEGRAM_BOT_TOKEN + "/sendMessage", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ chat_id: cid, text, reply_markup: rec.no ? { inline_keyboard: [[{ text: "✅ Angenommen", callback_data: "st:" + rec.no + ":a" }, { text: "🍕 Fertig", callback_data: "st:" + rec.no + ":f" }].concat(rec.type === "Lieferung" ? [{ text: "🛵 Unterwegs", callback_data: "st:" + rec.no + ":u" }] : [])] } : undefined }),
+        body: JSON.stringify({ chat_id: cid, text, reply_markup: rec.no ? { inline_keyboard: [[{ text: "✅ Angenommen", callback_data: "st:" + rec.no + ":a" }, { text: "🍕 Fertig", callback_data: "st:" + rec.no + ":f" }].concat(rec.type === "Lieferung" ? [{ text: "🛵 Unterwegs", callback_data: "st:" + rec.no + ":u" }] : [])].concat(!rec.paid && rec.pay === "vorort" ? [[{ text: "💶 Bar bezahlt", callback_data: "pay:" + rec.no + ":bar" }, { text: "💳 Karte bezahlt", callback_data: "pay:" + rec.no + ":karte" }]] : []) } : undefined }),
       });
       if (r.ok) okN++; else lastErr = r.status;
     }
@@ -1123,7 +1128,7 @@ async function menuAction(env, chat, isOwn, p, msgId) {
     rows.push([{ text: "✅ Alles wieder verfügbar", callback_data: "m:o:all" }], BACK);
     return tgShow(env, chat, msgId, "🥫 Ausverkauft\nOben: Teig und Baguettes. Darunter die Zutaten.\nAntippen schaltet um: ✅ = verfügbar, ⛔ = ausverkauft. Was aus ist, kann auf der Website nicht bestellt werden.\n\nAktuell aus: " + (o.out.map(outLabel).join(", ") || "nichts") + "\n\nEinzelne Gerichte per Nachricht, z. B. „hawaii aus“ / „hawaii an“.", { inline_keyboard: rows });
   }
-  if (a === "ord") return tgShow(env, chat, msgId, "🧾 Bestellungen & Rechnungen\n\n• Neue Bestellungen kommen automatisch hier rein – mit den Knöpfen ✅ Angenommen, 🍕 Fertig und 🛵 Unterwegs. Der Kunde bekommt dazu eine E-Mail.\n• Vor-Ort-Bestellung bezahlt? Schreib die Nummer und „bezahlt“, z. B. „12 bezahlt“. Die Rechnung geht dann automatisch raus.\n• Online bezahlte Bestellungen haben schon eine Rechnung.\n• Jeden Abend um 23:30 kommt der Tagesbericht.", { inline_keyboard: [BACK] });
+  if (a === "ord") return tgShow(env, chat, msgId, "🧾 Bestellungen & Rechnungen\n\n• Neue Bestellungen kommen automatisch hier rein – mit den Knöpfen ✅ Angenommen, 🍕 Fertig und 🛵 Unterwegs. Der Kunde bekommt dazu eine E-Mail.\n• Vor-Ort-Bestellung bezahlt? Unter der Bestellung auf „💶 Bar bezahlt“ oder „💳 Karte bezahlt“ tippen (oder z. B. „12 bar“ / „12 karte“ schreiben). Erst dann zählt sie zum Umsatz, und die Rechnung geht automatisch raus.\n• Online bezahlte Bestellungen haben schon eine Rechnung.\n• Jeden Abend um 23:30 kommt der Tagesbericht.", { inline_keyboard: [BACK] });
   if (a === "chk") { await tgShow(env, chat, msgId, "🔍 Website wird geprüft …", { inline_keyboard: [BACK] }); const ct = await selfCheck(env, true); return tgApi(env, "sendMessage", { chat_id: chat, text: ct.slice(0, 4000), reply_markup: isOwn ? fixMarkup(env, ct) : undefined }); }
   if (a === "help") { const t = await opsCommand(env, "hilfe"); return tgShow(env, chat, msgId, t, { inline_keyboard: [BACK] }); }
   if (a === "ask" || a === "acc") {
@@ -1294,6 +1299,7 @@ async function tgProcess(env, ids, list) {
         await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id });
         if (ids.includes(from) && (parts[0] === "ja" || parts[0] === "nein")) out.push({ ans: parts[0], id: parts[1] });
         if (ids.includes(from) && parts[0] === "st") await setOrderStatus(env, parts[1], parts[2], from);
+        if (ids.includes(from) && parts[0] === "pay" && PAY_METHODS[parts[2]]) await markPaid(env, String(parts[1] || "").toUpperCase(), from, parts[2]);
         const own = ownerIds(env, ids);
         if ((parts[0] === "acc" || parts[0] === "fix") && !own.includes(from)) await tgApi(env, "sendMessage", { chat_id: from, text: lockedText(from) });
         if (parts[0] === "acc" && own.includes(from)) await accessReply(env, from, parts[1], cq.message && cq.message.message_id);
@@ -1304,6 +1310,9 @@ async function tgProcess(env, ids, list) {
         const raw = u.message.text.trim().toLowerCase();
         const pm = raw.match(/^(?:nr\.?\s*|#)?(o?\d{1,6})\s*(?:ist\s+)?bezahlt[.!]?$/) || raw.match(/^bezahlt:?\s*(?:nr\.?\s*|#)?(o?\d{1,6})[.!]?$/);
         if (pm) { await markPaid(env, pm[1].toUpperCase(), String(u.message.chat.id)); continue; }
+        // „12 bar“, „12 karte“, „12 bar bezahlt“, „12 mit karte bezahlt“
+        const pk = raw.match(/^(?:nr\.?\s*|#)?(o?\d{1,6})\s+(?:ist\s+)?(?:mit\s+)?(bar|karte|ec|ec-karte|ec karte)(?:\s+bezahlt)?[.!]?$/);
+        if (pk) { await markPaid(env, pk[1].toUpperCase(), String(u.message.chat.id), pk[2] === "bar" ? "bar" : "karte"); continue; }
         const mc = String(u.message.chat.id), isOwn = ownerIds(env, ids).includes(mc);
         if (u.message.reply_to_message && String(u.message.reply_to_message.text || "").startsWith(ASK_PROMPT)) { if (isOwn) await askClaude(env, mc, u.message.text.trim()); else await tgApi(env, "sendMessage", { chat_id: mc, text: lockedText(mc) }); continue; }
         if (/^(\/start|\/menu|\/menü|start|menü|menu|🏠 menü|hauptmenü)$/.test(raw)) { await mainMenu(env, mc, isOwn); continue; }
@@ -1323,7 +1332,9 @@ async function tgProcess(env, ids, list) {
   return out;
 }
 // Vor-Ort-Bestellung als bezahlt markieren und Rechnung verschicken (an die Geschäftsmail, bei Anforderung auch an den Kunden)
-async function markPaid(env, no, chat) {
+// method: "bar" | "karte" | "" (Art nicht angegeben, z. B. „12 bezahlt“)
+async function markPaid(env, no, chat, method) {
+  method = String(method || "");
   const kv = env.DATA;
   const reply = (t) => tgApi(env, "sendMessage", { chat_id: chat, text: t });
   try {
@@ -1332,13 +1343,22 @@ async function markPaid(env, no, chat) {
     if (!rec) return reply("❓ Bestellung Nr. " + no + " wurde nicht gefunden (Bestellungen werden nach 30 Tagen gelöscht).");
     if (rec.paid) return reply("ℹ️ Bestellung Nr. " + no + " (" + rec.name + ") wurde schon online bezahlt. Die Rechnung ist bereits verschickt.");
     if (rec.pay !== "vorort") return reply("ℹ️ Nr. " + no + " ist eine WhatsApp-Anfrage. Dafür kann keine Rechnung erstellt werden.");
-    if (rec.cashPaid) return reply("ℹ️ Bestellung Nr. " + no + " ist schon als bezahlt markiert" + (rec.invNo ? " (Rechnung " + rec.invNo + ")." : "."));
+    if (rec.cashPaid) {
+      if (!rec.payMethod && PAY_METHODS[method]) {
+        rec.payMethod = method;
+        await setJSON(kv, "o:" + rec.id, rec, { expirationTtl: ORDER_TTL_S });
+        await setLedgerMethod(env, rec);
+        return reply("✅ Bei Nr. " + no + " ist jetzt die Zahlart „" + PAY_METHODS[method] + "“ eingetragen.");
+      }
+      return reply("ℹ️ Bestellung Nr. " + no + " ist schon als bezahlt markiert" + (rec.payMethod ? " (" + PAY_METHODS[rec.payMethod] + ")" : "") + (rec.invNo ? ", Rechnung " + rec.invNo + "." : "."));
+    }
     rec.cashPaid = true;
     rec.paidAt = Date.now();
+    if (PAY_METHODS[method]) rec.payMethod = method;
     await setJSON(kv, "o:" + rec.id, rec, { expirationTtl: ORDER_TTL_S });
     await sendInvoice(env, rec);
     await addLedger(env, rec);
-    return reply("✅ Bestellung Nr. " + no + " (" + rec.name + ") ist als bezahlt markiert." + (rec.invNo ? "\n🧾 Rechnung " + rec.invNo + (rec.invEmail ? (rec.invCust ? " wurde an " + rec.invEmail + " geschickt." : " konnte NICHT an " + rec.invEmail + " geschickt werden.") : " ging an die Geschäftsmail (der Kunde hat keine Rechnung angefordert).") : "\n⚠️ Die Rechnung konnte nicht erstellt werden."));
+    return reply("✅ Bestellung Nr. " + no + " (" + rec.name + ") ist als bezahlt markiert" + (rec.payMethod ? " (" + PAY_METHODS[rec.payMethod] + ")." : ".") + (rec.invNo ? "\n🧾 Rechnung " + rec.invNo + (rec.invEmail ? (rec.invCust ? " wurde an " + rec.invEmail + " geschickt." : " konnte NICHT an " + rec.invEmail + " geschickt werden.") : " ging an die Geschäftsmail (der Kunde hat keine Rechnung angefordert).") : "\n⚠️ Die Rechnung konnte nicht erstellt werden."));
   } catch (e) {
     return reply("⚠️ Fehler beim Markieren von Nr. " + no + ".");
   }
@@ -1724,16 +1744,40 @@ function vatSplit(e) {
   const n7 = Math.round(g[7] / 1.07), n19 = Math.round(g[19] / 1.19);
   return { g7: g[7], n7, v7: g[7] - n7, g19: g[19], n19, v19: g[19] - n19, tip, fee: feeC, total: g[7] + g[19] + tip };
 }
+// Umsatz wird erst gebucht, wenn wirklich bezahlt ist (online per Stripe oder vor Ort als bezahlt markiert),
+// mit dem Zeitpunkt der Zahlung. Jede Bestellung wird höchstens einmal gebucht (Verweis "ledi:<id>").
+// Vor-Ort-Bestellungen vom alten Verfahren (beim Eingang gebucht) bleiben unverändert und werden nicht doppelt gebucht.
+const PAY_METHODS = { bar: "bar", karte: "Karte" };
 async function addLedger(env, rec) {
   try {
-    if (!rec || !rec.id || (!rec.paid && rec.pay !== "vorort")) return;
-    const ts = rec.paid ? rec.paidAt || rec.t : rec.t;
-    const e = { id: rec.id, no: rec.no || "", t: ts, pay: rec.paid ? "online" : "vorort", type: rec.type, invNo: rec.invNo || "", items: (rec.items || []).map((x) => ({ key: x.key || "", name: x.name, qty: x.qty, unit: x.unit, cat: x.cat })), fee: rec.fee || 0, tip: rec.tip || 0 };
-    await setJSON(env.DATA, "led:" + ymOf(ts) + ":" + rec.id, e, { expirationTtl: 400 * 86400 });
+    if (!rec || !rec.id || !(rec.paid || (rec.pay === "vorort" && rec.cashPaid))) return;
+    const kv = env.DATA;
+    if (await kv.get("ledi:" + rec.id)) return;
+    if (!rec.paid) {
+      const legacy = "led:" + ymOf(rec.t) + ":" + rec.id;
+      if (await kv.get(legacy)) { await kv.put("ledi:" + rec.id, legacy, { expirationTtl: 400 * 86400 }); return; }
+    }
+    const ts = rec.paidAt || rec.t;
+    const e = { id: rec.id, no: rec.no || "", t: ts, ordered: rec.t, pay: rec.paid ? "online" : "vorort", method: rec.paid ? "online" : PAY_METHODS[rec.payMethod] ? rec.payMethod : "", type: rec.type, invNo: rec.invNo || "", items: (rec.items || []).map((x) => ({ key: x.key || "", name: x.name, qty: x.qty, unit: x.unit, cat: x.cat })), fee: rec.fee || 0, tip: rec.tip || 0 };
+    const key = "led:" + ymOf(ts) + ":" + rec.id;
+    await setJSON(kv, key, e, { expirationTtl: 400 * 86400 });
+    await kv.put("ledi:" + rec.id, key, { expirationTtl: 400 * 86400 });
   } catch (e) {
     console.log("Ledger-Fehler", String(e));
   }
 }
+// Zahlart im Umsatzbuch nachtragen (z. B. erst „12 bezahlt“, danach „12 karte“). Nur für neue Buchungen, Altbuchungen bleiben unverändert.
+async function setLedgerMethod(env, rec) {
+  try {
+    const key = await env.DATA.get("ledi:" + rec.id);
+    const e = key && (await getJSON(env.DATA, key));
+    if (!e || !("method" in e) || e.method) return;
+    e.method = rec.payMethod;
+    await setJSON(env.DATA, key, e, { expirationTtl: 400 * 86400 });
+  } catch (e) {}
+}
+// Gruppe für Berichte: online · bar · karte · vorort (Art nicht angegeben, auch Altbuchungen)
+const payGroup = (e) => (e.pay === "online" ? "online" : e.method === "bar" || e.method === "karte" ? e.method : "vorort");
 // Am 1. jedes Monats: Aufstellung des Vormonats an die Geschäftsmail (Zusammenfassung + 2 CSV-Dateien für Excel)
 async function monthlyReport(env, forceMonth) {
   const kv = env.DATA;
@@ -1758,12 +1802,13 @@ async function monthlyReport(env, forceMonth) {
     const dt = (ts) => new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date(ts));
     const tm = (ts) => new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", hour: "2-digit", minute: "2-digit" }).format(new Date(ts));
     const Z = () => ({ n: 0, g7: 0, n7: 0, v7: 0, g19: 0, n19: 0, v19: 0, tip: 0, fee: 0, total: 0 });
-    const S = { online: Z(), vorort: Z() }, T = Z(), art = {};
+    const S = { online: Z(), bar: Z(), karte: Z(), vorort: Z() }, T = Z(), art = {};
+    const PAYTXT = { online: "Online (Stripe)", bar: "Vor Ort bar", karte: "Vor Ort Karte", vorort: "Vor Ort (Zahlart nicht angegeben)" };
     const rows = ["Datum;Uhrzeit;Bestellnr.;Rechnungsnr.;Zahlart;Art;Brutto gesamt;darin Liefergebühr;Trinkgeld (nicht umsatzsteuerbar);Brutto 7 %;Netto 7 %;MwSt. 7 %;Brutto 19 %;Netto 19 %;MwSt. 19 %"];
     for (const e of list) {
-      const v = vatSplit(e), s = S[e.pay] || S.online;
+      const v = vatSplit(e), s = S[payGroup(e)];
       for (const o of [s, T]) { o.n++; for (const f of ["g7", "n7", "v7", "g19", "n19", "v19", "tip", "fee", "total"]) o[f] += v[f]; }
-      rows.push([dt(e.t), tm(e.t), e.no || e.id.split(":")[1] || e.id, e.invNo || "", e.pay === "online" ? "Online (Stripe)" : "Vor Ort (bar/Karte)", e.type, eu(v.total), eu(v.fee), eu(v.tip), eu(v.g7), eu(v.n7), eu(v.v7), eu(v.g19), eu(v.n19), eu(v.v19)].join(";"));
+      rows.push([dt(e.t), tm(e.t), e.no || e.id.split(":")[1] || e.id, e.invNo || "", PAYTXT[payGroup(e)], e.type, eu(v.total), eu(v.fee), eu(v.tip), eu(v.g7), eu(v.n7), eu(v.v7), eu(v.g19), eu(v.n19), eu(v.v19)].join(";"));
       for (const x of e.items || []) {
         const rt = invRate(x), k = x.name + "|" + rt;
         const a = art[k] || (art[k] = { name: x.name, rate: rt, qty: 0, g: 0 });
@@ -1774,7 +1819,7 @@ async function monthlyReport(env, forceMonth) {
     const arts = ["Artikel;MwSt.-Satz;Menge;Umsatz brutto;Netto;MwSt."].concat(Object.values(art).sort((a, b) => b.g - a.g).map((a) => { const n = Math.round(a.g / (1 + a.rate / 100)); return [a.name, a.rate + " %", a.qty, eu(a.g), eu(n), eu(a.g - n)].join(";"); }));
     const block = (title, s) => title + ": " + s.n + " Bestellungen, Umsatz brutto " + eu(s.total) + " €\n  Speisen und anteilige Liefergebühr 7 %: brutto " + eu(s.g7) + " €, netto " + eu(s.n7) + " €, MwSt. " + eu(s.v7) + " €\n  Getränke und anteilige Liefergebühr 19 %: brutto " + eu(s.g19) + " €, netto " + eu(s.n19) + " €, MwSt. " + eu(s.v19) + " €\n  Liefergebühren gesamt " + eu(s.fee) + " € (in den Steuersätzen enthalten), Trinkgeld (nicht umsatzsteuerbar) " + eu(s.tip) + " €\n  MwSt. gesamt: " + eu(s.v7 + s.v19) + " €";
     const [yy, mm] = ym.split("-");
-    const text = "Umsatzaufstellung " + mm + "/" + yy + " (Bestellungen über die Website)\n\n" + block("GESAMT", T) + "\n\n" + block("Online bezahlt (Stripe)", S.online) + "\n\n" + block("Zahlung vor Ort (bar oder Karte, bitte mit der Kasse abgleichen)", S.vorort) + "\n\nIm Anhang: alle Bestellungen einzeln und alle Artikel mit Steuersatz (CSV-Dateien, mit Excel zu öffnen).\n\nHinweise: Rückerstattungen in Stripe sind nicht abgezogen. Bestellungen per WhatsApp oder Telefon sind nicht enthalten. Vor-Ort-Bestellungen sind enthalten, auch wenn sie nicht abgeholt wurden. Steuersätze: Speisen 7 %, Getränke 19 %, Liefergebühr anteilig; Trinkgeld als nicht umsatzsteuerbar behandelt (bitte vom Steuerberater prüfen lassen).";
+    const text = "Umsatzaufstellung " + mm + "/" + yy + " (Bestellungen über die Website)\n\n" + block("GESAMT", T) + "\n\n" + block("Online bezahlt (Stripe)", S.online) + "\n\n" + block("Vor Ort bar bezahlt", S.bar) + "\n\n" + block("Vor Ort mit Karte bezahlt", S.karte) + (S.vorort.n ? "\n\n" + block("Vor Ort bezahlt, Zahlart nicht angegeben (auch ältere Buchungen)", S.vorort) : "") + "\n\nIm Anhang: alle Bestellungen einzeln und alle Artikel mit Steuersatz (CSV-Dateien, mit Excel zu öffnen). Vor-Ort-Zahlungen bitte mit der Kasse abgleichen.\n\nHinweise: Rückerstattungen in Stripe sind nicht abgezogen. Bestellungen per WhatsApp oder Telefon sind nicht enthalten. Vor-Ort-Bestellungen zählen erst, wenn sie im Telegram-Bot als bezahlt markiert sind, mit dem Datum der Zahlung (Buchungen vor dieser Umstellung wurden noch beim Eingang gezählt). Steuersätze: Speisen 7 %, Getränke 19 %, Liefergebühr anteilig; Trinkgeld als nicht umsatzsteuerbar behandelt (bitte vom Steuerberater prüfen lassen).";
     const csv = (s) => b64(new TextEncoder().encode(String.fromCharCode(65279) + s));
     let custCsv = "";
     try { if (env.DB) { const D = await db(env); const cr = await D.prepare("SELECT id, email, name, phone, street, hnr, plz, city, created, last_seen FROM customers ORDER BY id").all(); const q = (v) => '"' + String(v == null ? "" : v).replace(/"/g, '""') + '"'; custCsv = ["Nr.;E-Mail;Name;Telefon;Straße;Nr.;PLZ;Ort;Konto seit;Zuletzt aktiv"].concat((cr.results || []).map((c) => [c.id, c.email, c.name, c.phone, c.street, c.hnr, c.plz, c.city, dt(c.created), dt(c.last_seen)].map(q).join(";"))).join("\r\n"); } } catch (e) {}

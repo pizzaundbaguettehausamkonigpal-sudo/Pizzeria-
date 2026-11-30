@@ -13,7 +13,7 @@ Dieses Dokument ist Schritt 1 des Upgrade-Auftrags. Es beschreibt, was es wirkli
 | Speisekarte, Warenkorb, 3-Schritt-Checkout | index.html | vollständig |
 | Vorbestellung bis 7 Tage | `checkWish`, index.html `slots()` | vollständig. **Sofortbestellung wurde serverseitig nicht gegen die Öffnungszeit geprüft** (behoben in P0.2) |
 | Stripe Checkout + Webhook mit Signaturprüfung | `handleCheckout`, `verifyStripe`, `handleStripeWebhook` | funktioniert, **nicht idempotent** (P0.4) |
-| Zahlung vor Ort | `handleCheckout` (vorort), `markPaid` | funktioniert. **Umsatz wird schon beim Eingang gebucht**, mit dem Bestellzeitpunkt (P0.1) |
+| Zahlung vor Ort | `handleCheckout` (vorort), `markPaid` | Umsatz wird erst nach Zahlung gebucht, mit Zahlzeitpunkt und Zahlart bar/Karte (P0.1, Paket 3) |
 | WhatsApp-Anfrage | `saveOrder` | **Gesamtpreis und Liefergebühr kommen ungeprüft vom Browser** (P1.4) |
 | Kundenkonten (D1), Treuerabatt | `handleAcct`, `loyalCount` | vollständig. Der Treuezähler zählt Vor-Ort-Bestellungen schon vor der Zahlung (`pay != 'wa'`) |
 | Liefergebühr/Adresse (Google Routes/Places) | `routeKm`, `checkAddr`, `tierFor` | vollständig, ohne Zwischenspeicher (P3.4) |
@@ -87,7 +87,7 @@ Dieses Dokument ist Schritt 1 des Upgrade-Auftrags. Es beschreibt, was es wirkli
 |---|---|---|---|
 | 1 | Test-Grundlage (P3.2 Teil 1) | Node-Tests mit nachgebauten Diensten + GitHub Action | **erledigt** |
 | 2 | P0.2 Öffnungsprüfung im Backend | `openNow()`, Sofortbestellung nur wenn geöffnet | **erledigt** |
-| 3 | P0.1 Umsatzbuch nur nach Zahlung | Zahlungsstatus, Zahlzeitpunkt, bar/Karte, offene Posten | offen |
+| 3 | P0.1 Umsatzbuch nur nach Zahlung | Zahlungsstatus, Zahlzeitpunkt, bar/Karte, offene Posten | **erledigt** (PR) |
 | 4 | P0.4 Idempotenz + Nummern in D1 | Stripe-Event-IDs, Betrag/Währung prüfen, atomare Zähler | offen |
 | 5 | P0.5 Versand-Warteschlange | Outbox in D1, Wiederholung per Cron, „Rechnung erneut senden“ im Bot | offen |
 | 6 | P1.2 + P1.3 + P1.4 | XSS (Events, Anmerkungen), Tracking-Token, WhatsApp-Anfragen serverseitig rechnen | offen |
