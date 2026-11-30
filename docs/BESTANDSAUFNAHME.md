@@ -96,7 +96,7 @@ Dieses Dokument ist Schritt 1 des Upgrade-Auftrags. Es beschreibt, was es wirkli
 | 9 | P1.5–P1.8 | Felder für Allergene, Pfand, Steuerkategorie; Trinkgeld/Aufstockung | **technisch erledigt** (PR); Daten der Inhaber offen, siehe `docs/LEGAL_REVIEW.md` |
 | 10 | P1.9 Rechnungsarchiv (R2) | Archiv, Stornoprozess | **erledigt** (PR); R2 aktiviert am 30.11.2026, Bucket `pizzeria-rechnungen` (EU) |
 | 11 | P2.1–P2.4 | Demo-Modus nur bewusst, besserer Selbsttest, robustere Termine, Anleitung externe Überwachung | **erledigt** (PR), Anleitung `docs/MONITORING.md` |
-| 12 | P2.5, P2.6 | Handy-Ansicht, Barrierefreiheit | offen |
+| 12 | P2.5, P2.6 | Handy-Ansicht, Barrierefreiheit | **erledigt** (PR) |
 | 13 | P3.1, P3.3, P3.4 | Modularisierung, Testumgebung, Kostenübersicht | offen |
 | 14 | Abschluss | Abschlussdokumentation + Anleitung für die Inhaberin | offen |
 
