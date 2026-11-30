@@ -19,8 +19,8 @@ Dieses Dokument ist Schritt 1 des Upgrade-Auftrags. Es beschreibt, was es wirkli
 | Liefergebühr/Adresse (Google Routes/Places) | `routeKm`, `checkAddr`, `tierFor` | vollständig, ohne Zwischenspeicher (P3.4) |
 | Rechnungs-PDF + Versand | `buildInvoicePdf`, `sendInvoice` | funktioniert. Steuersatz kommt aus Kategorie + Name „milch“ (`invRate`, P1.8). Rechnungs- und Bestellnummern kommen aus einem atomaren Zähler in D1 (Paket 4) |
 | Umsatzbuch + Monatsabrechnung | `addLedger`, `vatSplit`, `monthlyReport` | KV, 400 Tage. **Kein 8-Jahres-Archiv** (P1.9). Trinkgeld/Aufstockung als steuerfrei behandelt (P1.7) |
-| Tagesbericht, Bewertungs-Mails | `dailyReport`, `reviewMails` | Der Tages-Schlüssel wird vor dem erfolgreichen Versand gesetzt (P0.5) |
-| Telegram: Benachrichtigung + Status-Knöpfe | `notifyTelegram`, `setOrderStatus` | funktioniert, kein erneuter Versuch bei Ausfall (P0.5) |
+| Tagesbericht, Bewertungs-Mails | `dailyReport`, `reviewMails` | Der Tagesbericht gilt erst nach erfolgreicher Zustellung als erledigt (Paket 5). Bewertungs-Mails: Tages-Schlüssel weiterhin vorab |
+| Telegram: Benachrichtigung + Status-Knöpfe | `notifyTelegram`, `setOrderStatus` | bei Ausfall automatische Wiederholung über die Versand-Warteschlange (Paket 5) |
 | Telegram: Hauptmenü, Rechte, Webhook | `mainMenu`, `menuAction`, `tgWebhook`, `ownerIds` | vollständig |
 | Arena-Termine | `refreshEvents`, `parseEvents` | Ein leerer erfolgreicher Abruf wird nicht von einem Fehler unterschieden (P2.3) |
 | Öffnungsstatus + Rückfrage an Eventabenden | `computeStatus` (Website), `runAsk`, neu `openNow` | Regeln jetzt auch im Backend (P0.2) |
@@ -89,7 +89,7 @@ Dieses Dokument ist Schritt 1 des Upgrade-Auftrags. Es beschreibt, was es wirkli
 | 2 | P0.2 Öffnungsprüfung im Backend | `openNow()`, Sofortbestellung nur wenn geöffnet | **erledigt** |
 | 3 | P0.1 Umsatzbuch nur nach Zahlung | Zahlungsstatus, Zahlzeitpunkt, bar/Karte, offene Posten | **erledigt** (PR) |
 | 4 | P0.4 Idempotenz + Nummern in D1 | Stripe-Event-IDs, Betrag/Währung prüfen, atomare Zähler, Erstattungen | **erledigt** (PR) |
-| 5 | P0.5 Versand-Warteschlange | Outbox in D1, Wiederholung per Cron, „Rechnung erneut senden“ im Bot | offen |
+| 5 | P0.5 Versand-Warteschlange | Outbox in D1, Wiederholung per Cron, „Rechnung erneut senden“ im Bot | **erledigt** (PR) |
 | 6 | P1.2 + P1.3 + P1.4 | XSS (Events, Anmerkungen), Tracking-Token, WhatsApp-Anfragen serverseitig rechnen | offen |
 | 7 | P1.1 Anmeldung | Sitzungen, Sperre bei Fehlversuchen, Rollen wie bisher | offen |
 | 8 | P0.3 Speisekarte aus einer Quelle | Website lädt menu.json, Validierung, Cent-Beträge | offen |

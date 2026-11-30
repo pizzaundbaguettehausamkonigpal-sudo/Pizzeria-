@@ -136,6 +136,60 @@ async function setOrderNo(env, rec, online) {
   await kv.put("on:" + rec.no, rec.id, { expirationTtl: ORDER_TTL_S });
   return rec.no;
 }
+// ---------- Versand-Warteschlange (Outbox in D1) ----------
+// Telegram-Meldung an den Laden, Bestellbestätigung und Rechnung werden sofort versucht. Klappt das nicht
+// (Telegram/Resend kurz gestört), kommt der Auftrag in die Tabelle "outbox" und wird per Cron wiederholt:
+// nach 2, 5, 15, 30, 60, 180, 360, 720 Minuten. Danach "failed" und Warnung an den Laden.
+// Jeder Versand ist über Merker in der Bestellung abgesichert (tgDone, confMail, invBiz/invCust), doppelt geht nichts raus.
+const RETRY_MIN = [2, 5, 15, 30, 60, 180, 360, 720];
+const OB_KINDS = { tg: "Telegram-Meldung an den Laden", confirm: "Bestellbestätigung an den Kunden", invoice: "Rechnung" };
+function deliveryDone(env, kind, rec) {
+  if (!rec) return true;
+  if (kind === "tg") return !!rec.tgDone || !env.TELEGRAM_BOT_TOKEN;
+  if (kind === "confirm") return !!rec.confMail || !rec.email || !env.RESEND_API_KEY;
+  if (kind === "invoice") return !(rec.paid || rec.cashPaid) || rec.pay === "wa" || !env.RESEND_API_KEY || (!!rec.invBiz && (!rec.invEmail || !!rec.invCust));
+  return true;
+}
+async function deliverOnce(env, kind, rec) {
+  if (kind === "tg") { if ((await notifyTelegram(env, rec)) === "ok") { rec.tgDone = true; await setJSON(env.DATA, "o:" + rec.id, rec, { expirationTtl: ORDER_TTL_S }); } }
+  else if (kind === "confirm") await sendConfirm(env, rec);
+  else if (kind === "invoice") await sendInvoice(env, rec);
+}
+// Nach dem ersten Versuch: alles, was noch offen ist, in die Warteschlange
+async function queueOpen(env, id, kinds) {
+  try {
+    const rec = await getJSON(env.DATA, "o:" + id);
+    if (!rec || !env.DB) return [];
+    const open = kinds.filter((k) => !deliveryDone(env, k, rec));
+    const D = await db(env), now = Date.now();
+    for (const k of open) await D.prepare("INSERT INTO outbox (kind, ref, tries, next_at, status, created) VALUES (?, ?, 0, ?, 'open', ?) ON CONFLICT(kind, ref) DO UPDATE SET status = 'open', tries = 0, next_at = excluded.next_at WHERE outbox.status <> 'open'").bind(k, id, now + RETRY_MIN[0] * 60000, now).run();
+    return open;
+  } catch (e) { console.log("Warteschlange-Fehler", String(e)); return []; }
+}
+// Cron (alle 2 Minuten): fällige Aufträge erneut versuchen
+async function runOutbox(env) {
+  if (!env.DB) return;
+  try {
+    const D = await db(env), now = Date.now();
+    const due = ((await D.prepare("SELECT id, kind, ref, tries FROM outbox WHERE status = 'open' AND next_at <= ? ORDER BY next_at LIMIT 20").bind(now).all()).results) || [];
+    for (const j of due) {
+      // Auftrag "reservieren", damit ein parallel laufender Cron ihn nicht zusätzlich bearbeitet
+      const claim = await D.prepare("UPDATE outbox SET next_at = ? WHERE id = ? AND status = 'open' AND next_at <= ?").bind(now + 5 * 60000, j.id, now).run();
+      if (!(claim && claim.meta && claim.meta.changes)) continue;
+      let rec = await getJSON(env.DATA, "o:" + j.ref), err = "";
+      if (rec && !deliveryDone(env, j.kind, rec)) {
+        try { await deliverOnce(env, j.kind, rec); } catch (e) { err = String((e && e.message) || e).slice(0, 200); }
+        rec = await getJSON(env.DATA, "o:" + j.ref);
+      }
+      if (deliveryDone(env, j.kind, rec)) { await D.prepare("UPDATE outbox SET status = 'done', tries = ?, last_err = '' WHERE id = ?").bind(j.tries + 1, j.id).run(); continue; }
+      const tries = j.tries + 1;
+      if (tries >= RETRY_MIN.length) {
+        await D.prepare("UPDATE outbox SET status = 'failed', tries = ?, last_err = ? WHERE id = ?").bind(tries, err || "nicht zugestellt", j.id).run();
+        await tgAll(env, "⚠️ " + OB_KINDS[j.kind] + " zu Bestellung Nr. " + ((rec && rec.no) || "?") + " (" + ((rec && rec.name) || "") + ") konnte nach " + tries + " Versuchen nicht verschickt werden." + (j.kind === "invoice" && rec && rec.no ? "\nSpäter erneut versuchen mit „rechnung " + rec.no + "“." : ""));
+      } else await D.prepare("UPDATE outbox SET tries = ?, next_at = ?, last_err = ? WHERE id = ?").bind(tries, now + RETRY_MIN[tries] * 60000, err, j.id).run();
+    }
+  } catch (e) { console.log("Warteschlange-Cron-Fehler", String(e)); }
+}
 // Wunschzeit: leer (= so schnell wie möglich, nur heute) oder "HH:MM" an einem Tag bis 7 Tage im Voraus (Vorbestellung),
 // jeweils innerhalb der Öffnungszeiten (regulär Mo–Fr 07:30–15:30, an Eventtagen ab Öffnung). Gleiche Regeln wie die Seite.
 async function checkWish(env, t, date) {
@@ -216,7 +270,7 @@ async function opsCommand(env, raw) {
   const save = () => setJSON(kv, "ops", ops);
   const t = raw.replace(/\s+/g, " ").trim();
   const status = () => "Aktueller Stand:\n⏱ Wartezeit: " + (ops.wait ? ops.wait + " Minuten" : "normal") + "\n🛵 Lieferung: " + (ops.delOff ? "PAUSIERT" : "an") + "\n⛔ Ausverkauft: " + ((ops.out || []).map(outLabel).join(", ") || "nichts");
-  if (/^(hilfe|befehle|\/start|\/help)$/.test(t)) return "Am einfachsten: „/start“ schreiben oder unten auf „🏠 Menü“ tippen – dann geht alles per Knopf.\n\nOder per Nachricht:\n• „wartezeit 45“ – Zubereitungszeit auf 45 Minuten setzen (gilt für Lieferzeit-Mails)\n• „wartezeit normal“ – zurück auf normal\n• „lieferung aus“ / „lieferung an“ – Lieferung pausieren oder wieder an\n• „sucuk aus“ – alles mit Sucuk ausverkauft\n• „sucuk an“ – wieder verfügbar\n• „alles an“ – nichts mehr ausverkauft\n• „12 bar“ / „12 karte“ – Vor-Ort-Bestellung 12 als bar bzw. mit Karte bezahlt markieren (oder Knopf unter der Bestellung)\n• „12 bezahlt“ – als bezahlt markieren, ohne Zahlart\n• „status“ – aktueller Stand\n• „check“ – alle Funktionen der Website jetzt prüfen\n• „/start“ – Hauptmenü mit Knöpfen\n• „zugänge“ – alle Dienste und Zugänge (nur Inhaber)\n• „id“ – eigene Chat-ID anzeigen\n• „frage …“ – Claude etwas zur Website fragen, z. B. „frage Wie ändere ich einen Preis?“ (nur Inhaber-Chat)";
+  if (/^(hilfe|befehle|\/start|\/help)$/.test(t)) return "Am einfachsten: „/start“ schreiben oder unten auf „🏠 Menü“ tippen – dann geht alles per Knopf.\n\nOder per Nachricht:\n• „wartezeit 45“ – Zubereitungszeit auf 45 Minuten setzen (gilt für Lieferzeit-Mails)\n• „wartezeit normal“ – zurück auf normal\n• „lieferung aus“ / „lieferung an“ – Lieferung pausieren oder wieder an\n• „sucuk aus“ – alles mit Sucuk ausverkauft\n• „sucuk an“ – wieder verfügbar\n• „alles an“ – nichts mehr ausverkauft\n• „12 bar“ / „12 karte“ – Vor-Ort-Bestellung 12 als bar bzw. mit Karte bezahlt markieren (oder Knopf unter der Bestellung)\n• „12 bezahlt“ – als bezahlt markieren, ohne Zahlart\n• „rechnung 12“ – Rechnung zu Nr. 12 erneut verschicken\n• „status“ – aktueller Stand\n• „check“ – alle Funktionen der Website jetzt prüfen\n• „/start“ – Hauptmenü mit Knöpfen\n• „zugänge“ – alle Dienste und Zugänge (nur Inhaber)\n• „id“ – eigene Chat-ID anzeigen\n• „frage …“ – Claude etwas zur Website fragen, z. B. „frage Wie ändere ich einen Preis?“ (nur Inhaber-Chat)";
   if (t === "status") return status();
   let m = t.match(/^warte?zeit:? (\d{1,3})(?: ?min(?:uten)?)?$/);
   if (m) { const n = Number(m[1]); if (n < 10 || n > 180) return "Bitte eine Wartezeit zwischen 10 und 180 Minuten angeben."; ops.wait = n; await save(); return "⏱ Wartezeit ist jetzt " + n + " Minuten. Kunden sehen das auf der Website und in der Lieferzeit-Mail."; }
@@ -281,8 +335,10 @@ async function computePopular(env) {
 async function dailyReport(env) {
   try {
     const kv = env.DATA, now = Date.now(), bn = berlinNow(), today = berlinDate(now);
-    if (!env.TELEGRAM_BOT_TOKEN || bn.m < 23 * 60 + 30 || (await kv.get("dayrep:" + today))) return;
-    await kv.put("dayrep:" + today, "1", { expirationTtl: 3 * 86400 });
+    if (!env.TELEGRAM_BOT_TOKEN || bn.m < 23 * 60 + 30 || (await kv.get("dayrep:" + today)) || (await kv.get("dayreplk:" + today))) return;
+    // Sperre nur für diesen Lauf (2 Minuten). Als „erledigt“ gilt der Tag erst, wenn der Bericht wirklich angekommen ist;
+    // sonst nächster Versuch beim nächsten Cron (bis 23:59). Fällt der Bericht ganz aus, deckt der nächste die Zeit mit ab.
+    await kv.put("dayreplk:" + today, "1", { expirationTtl: 120 });
     const from = Number(await kv.get("dayrep_last")) || berlinEpoch(today, "00:00");
     const S = { n: 0, sum: 0, online: 0, bar: 0, karte: 0, vorort: 0, lief: 0 };
     for (const ym of [...new Set([ymOf(from), ymOf(now)])]) {
@@ -303,7 +359,11 @@ async function dailyReport(env) {
     const eu = (c) => (c / 100).toFixed(2).replace(".", ",") + " €";
     const refs = await refundsIn(kv, from, now), refSum = refs.reduce((a, e) => a + (e.amount || 0), 0);
     const text = "📊 Tagesbericht " + new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", day: "2-digit", month: "2-digit" }).format(new Date(now)) + "\n\nBezahlter Umsatz über die Website: " + eu(S.sum) + " (" + S.n + " Bestellungen)\n• online bezahlt: " + eu(S.online) + "\n• vor Ort bar: " + eu(S.bar) + "\n• vor Ort Karte: " + eu(S.karte) + (S.vorort ? "\n• vor Ort, Zahlart nicht angegeben: " + eu(S.vorort) : "") + "\n• davon Lieferungen: " + S.lief + (wa ? "\n\nWhatsApp-Anfragen: " + wa + " (kein Umsatz, werden nicht gezählt)" : "") + (open ? "\n\n🧾 Offen: " + open + " Vor-Ort-Bestellung(en) über " + eu(openSum) + " noch nicht als bezahlt markiert." : "") + (refs.length ? "\n\n↩️ Erstattungen über Stripe: −" + eu(refSum) + " (" + refs.length + "), im Umsatz oben NICHT abgezogen. Nach Erstattungen: " + eu(S.sum - refSum) : "");
-    for (const cid of await tgRecipients(env)) await tgApi(env, "sendMessage", { chat_id: cid, text });
+    let okN = 0;
+    const fromTxt = from < berlinEpoch(today, "00:00") ? "\n\n(Enthält auch die Zeit seit dem letzten zugestellten Bericht.)" : "";
+    for (const cid of await tgRecipients(env)) { const r = await tgApi(env, "sendMessage", { chat_id: cid, text: text + fromTxt }); if (r && r.ok) okN++; }
+    if (!okN) { await kv.delete("dayreplk:" + today); return; }
+    await kv.put("dayrep:" + today, "1", { expirationTtl: 3 * 86400 });
     await kv.put("dayrep_last", String(now));
   } catch (e) { console.log("Tagesbericht-Fehler", String(e)); }
 }
@@ -370,6 +430,7 @@ async function saveOrder(b, req, env) {
   await setOrderNo(env, rec, false);
   await setJSON(kv, "o:" + id, rec, { expirationTtl: ORDER_TTL_S });
   await sendConfirm(env, rec);
+  await queueOpen(env, id, ["confirm"]);
   await saveAcctFromOrder(env, b.token, { name, phone: rec.phone, ...(lief ? addrPartsOf(b) : {}), fulfil: rec.type, cart: cartOf(b.cart) }, rec);
   return json({ ok: true, no: rec.no });
 }
@@ -391,6 +452,8 @@ async function db(env) {
       env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_co_cid ON cust_orders(cid, t)"),
       env.DB.prepare("CREATE TABLE IF NOT EXISTS counters (name TEXT PRIMARY KEY, val INTEGER NOT NULL)"),
       env.DB.prepare("CREATE TABLE IF NOT EXISTS stripe_events (id TEXT PRIMARY KEY, type TEXT, t INTEGER NOT NULL)"),
+      env.DB.prepare("CREATE TABLE IF NOT EXISTS outbox (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, ref TEXT NOT NULL, tries INTEGER NOT NULL DEFAULT 0, next_at INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'open', last_err TEXT DEFAULT '', created INTEGER NOT NULL, UNIQUE(kind, ref))"),
+      env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_outbox_due ON outbox(status, next_at)"),
     ]);
     dbInit = true;
   }
@@ -750,8 +813,9 @@ async function handleCheckout(b, req, env) {
     await setOrderNo(env, rec, false);
     await setJSON(kv, `o:${id}`, rec, { expirationTtl: ORDER_TTL_S });
     // Kein Umsatz beim Eingang: gebucht wird erst, wenn die Bestellung als bezahlt markiert ist (markPaid)
-    await notifyTelegram(env, rec);
+    if ((await notifyTelegram(env, rec)) === "ok") { rec.tgDone = true; await setJSON(kv, `o:${id}`, rec, { expirationTtl: ORDER_TTL_S }); }
     await sendConfirm(env, rec);
+    await queueOpen(env, id, ["tg", "confirm"]);
     await saveAcctFromOrder(env, b.token, acctData, rec);
     return json({ ok: true, no: rec.no, id });
   }
@@ -926,6 +990,7 @@ async function processStripeEvent(env, ev) {
       await addLedger(env, await getJSON(kv, "o:" + id));
       await sendConfirm(env, await getJSON(kv, "o:" + id));
       { const fin = await getJSON(kv, "o:" + id); if (fin && fin.cid) await addCustOrder(env, fin.cid, fin, fin.cart); }
+      await queueOpen(env, id, ["tg", "invoice", "confirm"]);
     }
   }
 }
@@ -1223,7 +1288,7 @@ async function menuAction(env, chat, isOwn, p, msgId) {
     rows.push([{ text: "✅ Alles wieder verfügbar", callback_data: "m:o:all" }], BACK);
     return tgShow(env, chat, msgId, "🥫 Ausverkauft\nOben: Teig und Baguettes. Darunter die Zutaten.\nAntippen schaltet um: ✅ = verfügbar, ⛔ = ausverkauft. Was aus ist, kann auf der Website nicht bestellt werden.\n\nAktuell aus: " + (o.out.map(outLabel).join(", ") || "nichts") + "\n\nEinzelne Gerichte per Nachricht, z. B. „hawaii aus“ / „hawaii an“.", { inline_keyboard: rows });
   }
-  if (a === "ord") return tgShow(env, chat, msgId, "🧾 Bestellungen & Rechnungen\n\n• Neue Bestellungen kommen automatisch hier rein – mit den Knöpfen ✅ Angenommen, 🍕 Fertig und 🛵 Unterwegs. Der Kunde bekommt dazu eine E-Mail.\n• Vor-Ort-Bestellung bezahlt? Unter der Bestellung auf „💶 Bar bezahlt“ oder „💳 Karte bezahlt“ tippen (oder z. B. „12 bar“ / „12 karte“ schreiben). Erst dann zählt sie zum Umsatz, und die Rechnung geht automatisch raus.\n• Online bezahlte Bestellungen haben schon eine Rechnung.\n• Jeden Abend um 23:30 kommt der Tagesbericht.", { inline_keyboard: [BACK] });
+  if (a === "ord") return tgShow(env, chat, msgId, "🧾 Bestellungen & Rechnungen\n\n• Neue Bestellungen kommen automatisch hier rein – mit den Knöpfen ✅ Angenommen, 🍕 Fertig und 🛵 Unterwegs. Der Kunde bekommt dazu eine E-Mail.\n• Vor-Ort-Bestellung bezahlt? Unter der Bestellung auf „💶 Bar bezahlt“ oder „💳 Karte bezahlt“ tippen (oder z. B. „12 bar“ / „12 karte“ schreiben). Erst dann zählt sie zum Umsatz, und die Rechnung geht automatisch raus.\n• Online bezahlte Bestellungen haben schon eine Rechnung.\n• Rechnung nochmal schicken (z. B. Kunde hat sie nicht bekommen): „rechnung 12“ schreiben.\n• Geht eine Nachricht oder Mail mal nicht raus, versucht es das System automatisch erneut. Klappt es nach mehreren Stunden nicht, kommt hier eine Warnung.\n• Jeden Abend um 23:30 kommt der Tagesbericht.", { inline_keyboard: [BACK] });
   if (a === "chk") { await tgShow(env, chat, msgId, "🔍 Website wird geprüft …", { inline_keyboard: [BACK] }); const ct = await selfCheck(env, true); return tgApi(env, "sendMessage", { chat_id: chat, text: ct.slice(0, 4000), reply_markup: isOwn ? fixMarkup(env, ct) : undefined }); }
   if (a === "help") { const t = await opsCommand(env, "hilfe"); return tgShow(env, chat, msgId, t, { inline_keyboard: [BACK] }); }
   if (a === "ask" || a === "acc") {
@@ -1408,6 +1473,9 @@ async function tgProcess(env, ids, list) {
         // „12 bar“, „12 karte“, „12 bar bezahlt“, „12 mit karte bezahlt“
         const pk = raw.match(/^(?:nr\.?\s*|#)?(o?\d{1,6})\s+(?:ist\s+)?(?:mit\s+)?(bar|karte|ec|ec-karte|ec karte)(?:\s+bezahlt)?[.!]?$/);
         if (pk) { await markPaid(env, pk[1].toUpperCase(), String(u.message.chat.id), pk[2] === "bar" ? "bar" : "karte"); continue; }
+        // „rechnung 12“ / „12 rechnung“: Rechnung erneut senden
+        const rm = raw.match(/^\/?(?:rechnung|beleg)\s+(?:nr\.?\s*|#)?(o?\d{1,6})(?:\s+(?:erneut|nochmal|neu)(?:\s+senden)?)?[.!]?$/) || raw.match(/^(?:nr\.?\s*|#)?(o?\d{1,6})\s+rechnung(?:\s+(?:erneut|nochmal|neu))?(?:\s+senden)?[.!]?$/);
+        if (rm) { await resendInvoice(env, rm[1].toUpperCase(), String(u.message.chat.id)); continue; }
         const mc = String(u.message.chat.id), isOwn = ownerIds(env, ids).includes(mc);
         if (u.message.reply_to_message && String(u.message.reply_to_message.text || "").startsWith(ASK_PROMPT)) { if (isOwn) await askClaude(env, mc, u.message.text.trim()); else await tgApi(env, "sendMessage", { chat_id: mc, text: lockedText(mc) }); continue; }
         if (/^(\/start|\/menu|\/menü|start|menü|menu|🏠 menü|hauptmenü)$/.test(raw)) { await mainMenu(env, mc, isOwn); continue; }
@@ -1453,9 +1521,35 @@ async function markPaid(env, no, chat, method) {
     await setJSON(kv, "o:" + rec.id, rec, { expirationTtl: ORDER_TTL_S });
     await sendInvoice(env, rec);
     await addLedger(env, rec);
-    return reply("✅ Bestellung Nr. " + no + " (" + rec.name + ") ist als bezahlt markiert" + (rec.payMethod ? " (" + PAY_METHODS[rec.payMethod] + ")." : ".") + (rec.invNo ? "\n🧾 Rechnung " + rec.invNo + (rec.invEmail ? (rec.invCust ? " wurde an " + rec.invEmail + " geschickt." : " konnte NICHT an " + rec.invEmail + " geschickt werden.") : " ging an die Geschäftsmail (der Kunde hat keine Rechnung angefordert).") : "\n⚠️ Die Rechnung konnte nicht erstellt werden."));
+    const invQ = (await queueOpen(env, rec.id, ["invoice"])).length > 0;
+    return reply("✅ Bestellung Nr. " + no + " (" + rec.name + ") ist als bezahlt markiert" + (rec.payMethod ? " (" + PAY_METHODS[rec.payMethod] + ")." : ".") + (rec.invNo ? "\n🧾 Rechnung " + rec.invNo + (rec.invEmail ? (rec.invCust ? " wurde an " + rec.invEmail + " geschickt." : " konnte NICHT an " + rec.invEmail + " geschickt werden.") : " ging an die Geschäftsmail (der Kunde hat keine Rechnung angefordert).") : "\n⚠️ Die Rechnung konnte nicht erstellt werden.") + (invQ ? "\n🔁 Der Rechnungsversand wird automatisch wiederholt. Sofort neu versuchen: „rechnung " + no + "“." : ""));
   } catch (e) {
     return reply("⚠️ Fehler beim Markieren von Nr. " + no + ".");
+  }
+}
+// „rechnung 12“: Rechnung (gleiche Rechnungsnummer) erneut an die Geschäftsmail und, falls angefordert, an den Kunden schicken
+async function resendInvoice(env, no, chat) {
+  const kv = env.DATA;
+  const reply = (t) => tgApi(env, "sendMessage", { chat_id: chat, text: t });
+  try {
+    const id = await kv.get("on:" + no);
+    const rec = id && (await getJSON(kv, "o:" + id));
+    if (!rec) return reply("❓ Bestellung Nr. " + no + " wurde nicht gefunden (Bestellungen werden nach 30 Tagen gelöscht).");
+    if (rec.pay === "wa") return reply("ℹ️ Nr. " + no + " ist eine WhatsApp-Anfrage. Dafür gibt es keine Rechnung.");
+    if (!(rec.paid || rec.cashPaid)) return reply("ℹ️ Nr. " + no + " ist noch nicht bezahlt. Erst „" + no + " bar“ oder „" + no + " karte“, dann geht die Rechnung automatisch raus.");
+    if (!env.RESEND_API_KEY) return reply("⚠️ Der Mailversand ist nicht eingerichtet (RESEND_API_KEY fehlt).");
+    rec.invBiz = false;
+    rec.invCust = false;
+    await setJSON(kv, "o:" + rec.id, rec, { expirationTtl: ORDER_TTL_S });
+    await sendInvoice(env, rec);
+    const fin = (await getJSON(kv, "o:" + rec.id)) || rec;
+    const ok = deliveryDone(env, "invoice", fin);
+    if (!ok) await queueOpen(env, rec.id, ["invoice"]);
+    return reply(ok
+      ? "🧾 Rechnung " + fin.invNo + " zu Nr. " + no + " wurde erneut verschickt: an die Geschäftsmail" + (fin.invEmail ? " und an " + fin.invEmail : "") + "."
+      : "⚠️ Rechnung " + (fin.invNo || "") + " zu Nr. " + no + " konnte gerade nicht verschickt werden" + (fin.invBiz && fin.invEmail ? " (Geschäftsmail ok, Kunde " + fin.invEmail + " nicht)" : "") + ". Der Versand wird automatisch wiederholt.");
+  } catch (e) {
+    return reply("⚠️ Fehler beim erneuten Senden der Rechnung zu Nr. " + no + ".");
   }
 }
 async function runAsk(env) {
@@ -1707,6 +1801,7 @@ async function selfCheck(env, manual) {
   await step("Roboter-Prüfung (Turnstile)", "Cloudflare Turnstile: Secret TURNSTILE_SECRET richtig eingetragen (der lange Secret Key)?", async () => { if (!env.TURNSTILE_SECRET) return "ausgeschaltet"; const st = (await kv.get("tsstatus")) || "-"; if (/^(fehler|ausnahme)/.test(st) && age(st) < 2 * 86400000) throw new Error("Letzte Prüfung: " + st); return st === "-" ? "noch nicht benutzt" : st.split(" ")[0]; });
   await step("Veranstaltungen (YAYLA Arena)", "Veranstaltungskalender der Arena erreichbar? Hat sich die Seite der Arena geändert?", async () => { let e = await getJSON(kv, "events"); if (!e || !e.updated || now - Date.parse(e.updated) > 2 * 86400000) { await refreshEvents(env); e = await getJSON(kv, "events"); } if (!e || !e.updated) throw new Error("Keine Termine gespeichert"); if (now - Date.parse(e.updated) > 2 * 86400000) throw new Error("Termine seit über 2 Tagen nicht aktualisiert"); return (e.events || []).length + " Termine"; });
   await step("Monatsabrechnung", "Resend prüfen; die Abrechnung kommt am 1. des Monats.", async () => { const st = (await kv.get("repstatus")) || "-"; if (/fehler|ausnahme/.test(st)) throw new Error("Letzte Abrechnung: " + st); return st; });
+  await step("Versand-Warteschlange", "Telegram und Resend prüfen. Rechnungen einzeln neu senden mit „rechnung NR“.", async () => { if (!env.DB) return "ohne Datenbank"; const D = await db(env); const r = await D.prepare("SELECT SUM(status = 'open') AS o, SUM(status = 'failed' AND created > ?) AS f FROM outbox").bind(now - 7 * 86400000).first(); const o = Number((r && r.o) || 0), f = Number((r && r.f) || 0); if (f) throw new Error(f + " Nachricht(en)/Rechnung(en) in den letzten 7 Tagen endgültig nicht zugestellt"); return o ? o + " Versand wird gerade wiederholt" : "alles zugestellt"; });
   const badList = res.filter((x) => !x.ok);
   await setJSON(kv, "selfcheck", { t: now, res }, { expirationTtl: 30 * 86400 });
   const when = new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(now));
@@ -1965,7 +2060,7 @@ export default {
   },
   // Cron: "0 */6 * * *" = 00:00, 06:00, 12:00, 18:00 UTC
   async scheduled(event, env, ctx) {
-    if (event.cron === "*/2 * * * *") ctx.waitUntil(Promise.all([runAsk(env).catch((e) => console.log("Rückfrage-Fehler", String(e))), refreshRating(env), dailyReport(env), reviewMails(env)]));
+    if (event.cron === "*/2 * * * *") ctx.waitUntil(Promise.all([runAsk(env).catch((e) => console.log("Rückfrage-Fehler", String(e))), refreshRating(env), dailyReport(env), reviewMails(env), runOutbox(env)]));
     else ctx.waitUntil(Promise.all([refreshEvents(env), monthlyReport(env), cleanupAccounts(env), computePopular(env), new Date().getUTCHours() === 6 ? selfCheck(env, false).catch((e) => console.log("Selbsttest-Fehler", String(e))) : null]));
   },
 };
