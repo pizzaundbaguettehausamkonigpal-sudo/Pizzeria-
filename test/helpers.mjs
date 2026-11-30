@@ -9,7 +9,7 @@ export const workerSrc = fs.readFileSync(root + "src/worker.js", "utf8");
 export const menuJson = fs.readFileSync(root + "public/menu.json", "utf8");
 
 // Alle Funktionen/Konstanten, die Tests direkt aufrufen dürfen
-const NAMES = ["checkWish", "openNow", "eventsList", "priceCart", "soldOutHit", "handleCheckout", "saveOrder", "berlinNow", "berlinDate", "berlinEpoch", "vatSplit", "addLedger", "setOrderNo", "tierFor", "markPaid", "dailyReport", "monthlyReport", "tgProcess", "payGroup", "notifyTelegram", "nextSeq", "handleRefund", "refundsIn", "claimStripeEvent", "runOutbox", "queueOpen", "resendInvoice"];
+const NAMES = ["checkWish", "openNow", "eventsList", "priceCart", "soldOutHit", "handleCheckout", "saveOrder", "berlinNow", "berlinDate", "berlinEpoch", "vatSplit", "addLedger", "setOrderNo", "tierFor", "markPaid", "dailyReport", "monthlyReport", "tgProcess", "payGroup", "notifyTelegram", "nextSeq", "handleRefund", "refundsIn", "claimStripeEvent", "runOutbox", "queueOpen", "resendInvoice", "parseEvents"];
 
 /** Feste Uhrzeit: iso = Zeitpunkt mit Zeitzone, z. B. "2026-12-07T10:00:00+01:00" */
 export function fakeDate(iso) {
