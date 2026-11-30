@@ -28,6 +28,7 @@ export function renderBlock(m) {
     "let ORDER=" + J(m.ORDER) + ";",
     "let ALLERGENS=" + J(m.ALLERGENS || {}) + ";",
     "let INFO=" + J(m.INFO || {}) + ";",
+    "let HIDDEN=" + J(m.HIDDEN || []) + ";",
     END,
   ].join("\n");
 }

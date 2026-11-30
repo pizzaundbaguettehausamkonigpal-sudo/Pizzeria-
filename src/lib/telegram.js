@@ -9,6 +9,7 @@ import { sendInvoice } from "./rechnung.js";
 import { archiveInfo, stornoAsk, stornoDo } from "./archiv.js";
 import { selfCheck } from "./selbsttest.js";
 import { PAY_METHODS, addLedger, setLedgerMethod } from "./umsatz.js";
+import { loadMenu } from "./karte.js";
 
 // Telegram-Nachricht an den Laden bei jeder bezahlten Bestellung.
 // Aktiv nur, wenn TELEGRAM_BOT_TOKEN und TELEGRAM_CHAT_ID gesetzt sind. Fehler dürfen die Bestellung nie stören.
@@ -159,7 +160,7 @@ export async function menuAction(env, chat, isOwn, p, msgId) {
   }
   if (a === "out" || a === "o") {
     let menu = null;
-    try { menu = await (await env.ASSETS.fetch(new URL("/menu.json", "https://pizzeria-koenigspalast.de"))).json(); } catch (e) {}
+    try { menu = await loadMenu(env); } catch (e) {}
     const tops = ((menu && menu.TOPS) || []).map((t) => t[0]);
     const o = await getOps(env); o.out = o.out || [];
     if (a === "o") {

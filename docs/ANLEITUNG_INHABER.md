@@ -96,6 +96,19 @@ Ganz unten auf der Website auf **Inhaber** tippen und die PIN eingeben.
 | Preise ändern | Inhaber und Mitarbeiter |
 | Bestellanfragen ansehen und löschen | nur Inhaber |
 | Kundenkonten ansehen und löschen | nur Inhaber |
+| **📖 Speisekarte bearbeiten** | **nur Inhaber** |
+
+### Speisekarte bearbeiten (nur mit Inhaber-PIN)
+
+Im Inhaberbereich auf **📖 Speisekarte bearbeiten** tippen. Dort steht alles, was ihr anbietet, nach Kategorien.
+- **Name, Beschreibung und Preise** direkt im Feld ändern. „Mo–Fr 7–14:30“ ist der Mittagspreis, „sonst“ gilt nachmittags, abends, an Eventtagen und am Wochenende.
+- **Haken „sichtbar“ entfernen**: Das Gericht verschwindet von der Website und kann nicht mehr bestellt werden. Haken wieder setzen: Es ist zurück.
+- **＋ Neues Gericht**: Es wird hinten in der Kategorie angefügt. Name und alle Preise eintragen.
+- **Allergene & Zusatzstoffe** aufklappen, „Angaben geprüft“ anhaken und die Allergene ankreuzen. Bitte nur eintragen, was aus Rezept und Lieferantenangaben sicher bekannt ist.
+- **↺ zurücksetzen** stellt ein Gericht auf den ursprünglichen Stand zurück.
+- **Erst „Speichern“ übernimmt alles.** Dann gilt es sofort auf der Website, und in Telegram kommt ein kurzer Hinweis.
+- Gerichte werden **nie gelöscht, nur ausgeblendet**, damit alte Bestellungen, Rechnungen und „Nochmal bestellen“ stimmen.
+- „nur geänderte“ zeigt alles, was vom Original abweicht.
 
 Gut zu wissen:
 - Nach dem Anmelden bleibt man 12 Stunden angemeldet, solange der Tab offen ist. **Abmelden** beendet die Sitzung sofort.
