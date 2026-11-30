@@ -14,7 +14,7 @@ Dieses Dokument ist Schritt 1 des Upgrade-Auftrags. Es beschreibt, was es wirkli
 | Vorbestellung bis 7 Tage | `checkWish`, index.html `slots()` | vollständig. **Sofortbestellung wurde serverseitig nicht gegen die Öffnungszeit geprüft** (behoben in P0.2) |
 | Stripe Checkout + Webhook mit Signaturprüfung | `handleCheckout`, `verifyStripe`, `handleStripeWebhook` | idempotent über Stripe-Ereignis-IDs (D1), Betrag/Währung werden geprüft, Erstattungen (`charge.refunded`) werden getrennt erfasst (Paket 4) |
 | Zahlung vor Ort | `handleCheckout` (vorort), `markPaid` | Umsatz wird erst nach Zahlung gebucht, mit Zahlzeitpunkt und Zahlart bar/Karte (P0.1, Paket 3) |
-| WhatsApp-Anfrage | `saveOrder` | **Gesamtpreis und Liefergebühr kommen ungeprüft vom Browser** (P1.4) |
+| WhatsApp-Anfrage | `saveOrder` | Preise, Liefergebühr und Strecke rechnet der Server; Abweichungen werden markiert (Paket 6) |
 | Kundenkonten (D1), Treuerabatt | `handleAcct`, `loyalCount` | vollständig. Der Treuezähler zählt Vor-Ort-Bestellungen schon vor der Zahlung (`pay != 'wa'`) |
 | Liefergebühr/Adresse (Google Routes/Places) | `routeKm`, `checkAddr`, `tierFor` | vollständig, ohne Zwischenspeicher (P3.4) |
 | Rechnungs-PDF + Versand | `buildInvoicePdf`, `sendInvoice` | funktioniert. Steuersatz kommt aus Kategorie + Name „milch“ (`invRate`, P1.8). Rechnungs- und Bestellnummern kommen aus einem atomaren Zähler in D1 (Paket 4) |
@@ -90,7 +90,7 @@ Dieses Dokument ist Schritt 1 des Upgrade-Auftrags. Es beschreibt, was es wirkli
 | 3 | P0.1 Umsatzbuch nur nach Zahlung | Zahlungsstatus, Zahlzeitpunkt, bar/Karte, offene Posten | **erledigt** (PR) |
 | 4 | P0.4 Idempotenz + Nummern in D1 | Stripe-Event-IDs, Betrag/Währung prüfen, atomare Zähler, Erstattungen | **erledigt** (PR) |
 | 5 | P0.5 Versand-Warteschlange | Outbox in D1, Wiederholung per Cron, „Rechnung erneut senden“ im Bot | **erledigt** (PR) |
-| 6 | P1.2 + P1.3 + P1.4 | XSS (Events, Anmerkungen), Tracking-Token, WhatsApp-Anfragen serverseitig rechnen | offen |
+| 6 | P1.2 + P1.3 + P1.4 | XSS (Events, Anmerkungen), Tracking-Token, WhatsApp-Anfragen serverseitig rechnen | **erledigt** (PR) |
 | 7 | P1.1 Anmeldung | Sitzungen, Sperre bei Fehlversuchen, Rollen wie bisher | offen |
 | 8 | P0.3 Speisekarte aus einer Quelle | Website lädt menu.json, Validierung, Cent-Beträge | offen |
 | 9 | P1.5–P1.8 | Felder für Allergene, Pfand, Steuerkategorie; Trinkgeld/Aufstockung | offen, braucht Daten der Inhaber |

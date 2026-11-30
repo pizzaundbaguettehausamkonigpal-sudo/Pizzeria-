@@ -551,7 +551,7 @@ const ORDER=["pizza","broetchen","baguette","pommes","bowl","salate","getraenke"
 /* ===== PREISE (Standard + Änderungen vom Inhaber) ===== */
 let PR={},FULFIL=null;   // {schlüssel:{d:Preis Mo–Fr 07–14:30, e:Preis sonst}}
 const eur=n=>n.toFixed(2).replace(".",",")+" €";
-const esc=s=>String(s).replace(/&/g,"&amp;").replace(/"/g,"&quot;").replace(/</g,"&lt;");
+const esc=s=>String(s==null?"":s).replace(/&/g,"&amp;").replace(/"/g,"&quot;").replace(/'/g,"&#39;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
 /* d = Preisliste Mo–Fr 07:00–14:30 (Schulzeit), e = alle anderen Zeiten (Eventzeit). Der Inhaber kann manuell auf die jeweils andere umschalten. */
 function autoMode(n){const m=n.getHours()*60+n.getMinutes(),d=n.getDay();return(d>=1&&d<=5&&m>=7*60&&m<14*60+30)?"d":"e"}
 let PMODE=null;
@@ -635,7 +635,7 @@ function render(){
 function renderEvents(){
   const today=ymd(new Date());
   const up=EVENTS.filter(e=>e.date>=today).slice(0,12);
-  document.getElementById("events-list").innerHTML=up.length?up.map(e=>`<div class="ev ${e.date===today?"today":""}"><div><b>${e.title}</b><small>${fmtDate(e.date)} · Beginn ${e.start} Uhr${e.subtitle?" · "+e.subtitle:""}</small></div><span class="tag">${e.date===today?"HEUTE · ":""}wir öffnen ab ca. ${e.open} Uhr</span></div>`).join(""):`<div class="ev"><div><b>Aktuell sind keine Eventtage eingetragen.</b><small>Schau in den Arena-Kalender oder frag per WhatsApp nach.</small></div></div>`;
+  document.getElementById("events-list").innerHTML=up.length?up.map(e=>`<div class="ev ${e.date===today?"today":""}"><div><b>${esc(e.title)}</b><small>${esc(fmtDate(e.date))} · Beginn ${esc(e.start)} Uhr${e.subtitle?" · "+esc(e.subtitle):""}</small></div><span class="tag">${e.date===today?"HEUTE · ":""}wir öffnen ab ca. ${esc(e.open)} Uhr</span></div>`).join(""):`<div class="ev"><div><b>Aktuell sind keine Eventtage eingetragen.</b><small>Schau in den Arena-Kalender oder frag per WhatsApp nach.</small></div></div>`;
 }
 document.getElementById("hours").innerHTML=[1,2,3,4,5,6,0].map(d=>`<tr class="${d===new Date().getDay()?"now":""}"><td>${DAYS[d]}</td><td>${HOURS[d]?HOURS[d][0]+" – "+HOURS[d][1]:"Geschlossen"}</td></tr>`).join("")+`<tr><td>Eventtage</td><td>ab ca. 4 Std. vor Beginn, Ende offen</td></tr>`;
 document.getElementById("yr").textContent=new Date().getFullYear();
@@ -793,7 +793,7 @@ async function loadOrders(){
     if(STATUS_API){const r=await post("/orders/list",{pin:OPIN});if(!r.ok){odlg.close();lost();return}list=(await r.json()).orders||[]}
     else list=store.get("demoOrders")||[];
   }catch(e){box.innerHTML="";$("ord-msg").textContent="Konnte die Bestellanfragen nicht laden.";return}
-  box.innerHTML=list.length?list.map(o=>`<div class="ord"><div class="oh"><b>${o.no?"Nr. "+o.no+" · ":""}${esc(o.name)}</b><span>${new Date(o.t).toLocaleString("de-DE",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"})}</span></div><div class="os">${esc(o.type)}${o.addr?" · "+esc(o.addr):""}${o.time?" · Wunschzeit: "+esc(o.time):""}${o.phone?" · Tel: "+esc(o.phone):""}${o.email?" · "+esc(o.email):""}</div><pre>${esc(o.lines.join("\n"))}</pre>${o.note?`<div class="os">Anmerkung: ${esc(o.note)}</div>`:""}<div class="oh"><b>${eur((o.total||0)+(o.fee||0))}</b>${o.fee?`<span>inkl. ${eur(o.fee)} Liefergebühr</span>`:""}${o.paid?`<span>✅ online bezahlt</span>`:(o.pay==="vorort"?(o.cashPaid?`<span>✅ vor Ort bezahlt${o.payMethod==="bar"?" (bar)":o.payMethod==="karte"?" (Karte)":""}</span>`:`<span>💶 Zahlung vor Ort</span>`):"")}<button class="add" type="button" data-del="${esc(o.id)}">Löschen</button></div></div>`).join(""):"<p>Keine Bestellanfragen gespeichert.</p>";
+  box.innerHTML=list.length?list.map(o=>`<div class="ord"><div class="oh"><b>${o.no?"Nr. "+o.no+" · ":""}${esc(o.name)}</b><span>${new Date(o.t).toLocaleString("de-DE",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"})}</span></div><div class="os">${esc(o.type)}${o.addr?" · "+esc(o.addr):""}${o.time?" · Wunschzeit: "+esc(o.time):""}${o.phone?" · Tel: "+esc(o.phone):""}${o.email?" · "+esc(o.email):""}</div><pre>${esc(o.lines.join("\n"))}</pre>${o.note?`<div class="os">Anmerkung: ${esc(o.note)}</div>`:""}${o.priceNote?`<div class="os">⚠️ ${esc(o.priceNote)}</div>`:""}<div class="oh"><b>${eur((o.total||0)+(o.fee||0))}</b>${o.fee?`<span>inkl. ${eur(o.fee)} Liefergebühr</span>`:""}${o.paid?`<span>✅ online bezahlt</span>`:(o.pay==="vorort"?(o.cashPaid?`<span>✅ vor Ort bezahlt${o.payMethod==="bar"?" (bar)":o.payMethod==="karte"?" (Karte)":""}</span>`:`<span>💶 Zahlung vor Ort</span>`):"")}<button class="add" type="button" data-del="${esc(o.id)}">Löschen</button></div></div>`).join(""):"<p>Keine Bestellanfragen gespeichert.</p>";
 }
 async function delOrders(body){
   try{
@@ -945,17 +945,17 @@ try{
 const r=await fetch("/api/checkout",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({cart:CART.map(x=>({key:x.key,sel:x.sel,note:x.note,qty:x.qty})),payMode:mode,email:mail,invoice:invOn,tipFill:tipAmt()>0,billAddr:invOn&&!lief?addr:"",addrParts:(lief||invOn)&&window.addrParts?addrParts():null,fulfil:FULFIL,name,phone,addr:lief?addr:"",time:$("c-time").value,date:$("c-date").value,review:$("c-review").checked,note:$("c-note").value.trim(),clientTotal:grand(),token:window.ACCT_TOKEN||""})});
 const j=await r.json().catch(()=>({}));
 if(r.ok&&j.url){location.href=j.url;return}
-if(r.ok&&j.ok){CART=[];persist();$("cart").close();$("paid-t").textContent="Danke, deine Bestellung ist eingegangen! 🎉";$("paid-p").innerHTML=(j.no?`Deine Bestellnummer: <b style="font-size:1.5em">${j.no}</b><br>`:"")+"Die Bestätigung kommt per E-Mail an "+esc(mail)+". Bitte bezahle bei Abholung bzw. Lieferung bar oder mit Karte."+(invOn?" Die Rechnung schicken wir dir, sobald du bezahlt hast.":"");if(window.acctRefresh)acctRefresh();if(window.trackOrder)trackOrder(j.id,j.no);$("paid-ok").onclick=()=>$("paid").close();$("paid").showModal();msg.textContent="";btn.disabled=$("cart-cash").disabled=false;return}
+if(r.ok&&j.ok){CART=[];persist();$("cart").close();$("paid-t").textContent="Danke, deine Bestellung ist eingegangen! 🎉";$("paid-p").innerHTML=(j.no?`Deine Bestellnummer: <b style="font-size:1.5em">${j.no}</b><br>`:"")+"Die Bestätigung kommt per E-Mail an "+esc(mail)+". Bitte bezahle bei Abholung bzw. Lieferung bar oder mit Karte."+(invOn?" Die Rechnung schicken wir dir, sobald du bezahlt hast.":"");if(window.acctRefresh)acctRefresh();if(window.trackOrder)trackOrder(j.id,j.no,j.trk);$("paid-ok").onclick=()=>$("paid").close();$("paid").showModal();msg.textContent="";btn.disabled=$("cart-cash").disabled=false;return}
 msg.textContent=({closed:"Wir haben gerade geschlossen. Bestellen und Bezahlen ist nur während der Öffnungszeiten möglich.",mismatch:"Die Preise haben sich geändert. Bitte lade die Seite neu und prüfe deine Bestellung.",min:"Der Mindestbestellwert für deine Lieferadresse beträgt "+j.min+" €.",addr:"Die Lieferadresse wurde nicht gefunden. Bitte prüfe sie.",phone:"Bitte gib eine gültige Handynummer an.",email:"Bitte gib eine gültige E-Mail-Adresse an.",billaddr:"Die Rechnungsadresse wurde nicht gefunden. Bitte prüfe Straße, Hausnummer, PLZ und Ort.",time:"Die Wunschzeit liegt außerhalb unserer Öffnungszeiten. Bitte wähle eine andere Zeit.",nodelivery:"🛵 Lieferung ist gerade pausiert. Bitte wähle Abholung oder bestelle für einen anderen Tag vor.",soldout:"Ein Artikel in deinem Warenkorb ist gerade ausverkauft"+(j.item?" („"+j.item+"“)":"")+". Bitte entferne ihn.",limit:"Zu viele Versuche. Bitte warte kurz.",cart:"Der Warenkorb enthält ungültige Angaben. Bitte lade die Seite neu."})[j.error]||"Die Zahlung konnte gerade nicht gestartet werden. Bitte versuche es nochmal oder ruf uns an.";
 }catch(e){msg.textContent="Die Zahlung konnte gerade nicht gestartet werden. Bitte versuche es nochmal oder ruf uns an."}
 btn.disabled=false;updPay();
 };
 btn.onclick=()=>go("online");$("cart-cash").onclick=()=>go("vorort");
-const qs=new URLSearchParams(location.search),q=qs.get("bezahlt"),oid=qs.get("o")||"";
+const qs=new URLSearchParams(location.search),q=qs.get("bezahlt"),oid=qs.get("o")||"",otk=qs.get("t")||"";
 if(q!==null){
 history.replaceState(null,"",location.pathname);
 const d=$("paid");
-if(q==="1"){CART=[];persist();$("paid-t").textContent="Danke, deine Zahlung ist angekommen! 🎉";$("paid-p").textContent="Wir bereiten deine Bestellung vor. Deine Bestellnummer wird geladen …";let k=0;const poll=async()=>{try{const j=await (await fetch("/api/ordno?id="+encodeURIComponent(oid),{cache:"no-store"})).json();if(j&&j.no){if(window.trackOrder)trackOrder(oid,j.no);$("paid-p").innerHTML=`Deine Bestellnummer: <b style="font-size:1.5em">${j.no}</b><br>Die Bestellbestätigung kommt per E-Mail. Bei Fragen erreichst du uns telefonisch oder per WhatsApp.`;return}}catch(e){}if(++k<20)setTimeout(poll,2000);else $("paid-p").textContent="Wir bereiten deine Bestellung vor. Deine Bestellnummer bekommst du per E-Mail."};if(oid)poll();else $("paid-p").textContent="Wir bereiten deine Bestellung vor. Deine Bestellnummer bekommst du per E-Mail."}
+if(q==="1"){CART=[];persist();$("paid-t").textContent="Danke, deine Zahlung ist angekommen! 🎉";$("paid-p").textContent="Wir bereiten deine Bestellung vor. Deine Bestellnummer wird geladen …";let k=0;const poll=async()=>{try{const j=await (await fetch("/api/ordno?id="+encodeURIComponent(oid)+"&t="+encodeURIComponent(otk),{cache:"no-store"})).json();if(j&&j.no){if(window.trackOrder)trackOrder(oid,j.no,otk);$("paid-p").innerHTML=`Deine Bestellnummer: <b style="font-size:1.5em">${j.no}</b><br>Die Bestellbestätigung kommt per E-Mail. Bei Fragen erreichst du uns telefonisch oder per WhatsApp.`;return}}catch(e){}if(++k<20)setTimeout(poll,2000);else $("paid-p").textContent="Wir bereiten deine Bestellung vor. Deine Bestellnummer bekommst du per E-Mail."};if(oid)poll();else $("paid-p").textContent="Wir bereiten deine Bestellung vor. Deine Bestellnummer bekommst du per E-Mail."}
 else{$("paid-t").textContent="Zahlung abgebrochen";$("paid-p").textContent="Es wurde nichts abgebucht. Dein Warenkorb ist noch da."}
 $("paid-ok").onclick=()=>d.close();d.showModal();
 }
@@ -1148,9 +1148,9 @@ loadOps();setInterval(loadOps,60000);
 const K="lastOrd",bar=document.createElement("div");bar.id="ostat";bar.hidden=true;document.body.appendChild(bar);
 const L={"":"Eingegangen ✔",a:"Angenommen, wird zubereitet 👨‍🍳",f:"Fertig zur Abholung 🍕",u:"Unterwegs zu dir 🛵"};
 async function tick(){const o=store.get(K);if(!o||!o.id||Date.now()-o.at>5*3600e3){bar.hidden=true;return}
-try{const j=await (await fetch("/api/ordno?id="+encodeURIComponent(o.id),{cache:"no-store"})).json();if(!j||!j.no){bar.hidden=true;return}
+try{const j=await (await fetch("/api/ordno?id="+encodeURIComponent(o.id)+"&t="+encodeURIComponent(o.trk||""),{cache:"no-store"})).json();if(!j||!j.no){bar.hidden=true;return}
 bar.innerHTML='<b>Deine Bestellung '+esc(String(j.no))+':</b> '+(L[j.st||""]||L[""])+'<button type="button" aria-label="Ausblenden">✕</button>';bar.hidden=false;bar.querySelector("button").onclick=()=>{store.del(K);bar.hidden=true}}catch(e){}}
-window.trackOrder=(id,no)=>{if(!id)return;store.set(K,{id,no,at:Date.now()});tick()};
+window.trackOrder=(id,no,trk)=>{if(!id)return;store.set(K,{id,no,trk:trk||"",at:Date.now()});tick()};
 tick();setInterval(tick,30000);
 })();
 </script></body>

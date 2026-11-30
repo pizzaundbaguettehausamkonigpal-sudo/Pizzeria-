@@ -408,31 +408,68 @@ async function saveOrder(b, req, env) {
   if (count >= ORDER_LIMIT) return json({ error: "limit" }, 429);
   await kv.put(rlKey, String(count + 1), { expirationTtl: 1200 });
   const t = Date.now();
-  const id = t + ":" + Math.random().toString(36).slice(2, 8);
+  const id = t + ":" + rndHex(6);
   const lief = b.type === "Lieferung";
+  const addr = lief ? str(b.addr, 200) : "";
+  // Preise, Liefergebühr und Entfernung rechnet der Server selbst (P1.4). Die Angaben des Browsers werden nur zum Vergleich gemerkt.
+  const sv = await waPricing(env, req, b, lief, addr);
+  const clientTotal = Math.max(0, Math.min(5000, Number(b.total) || 0));
   const rec = {
     id,
     t,
     name,
     type: lief ? "Lieferung" : "Abholung",
-    addr: lief ? str(b.addr, 200) : "",
+    addr,
     time: wt.time,
     date: wt.date,
     note: str(b.note, 500),
-    lines,
-    total: Math.max(0, Math.min(5000, Number(b.total) || 0)),
-    fee: Math.max(0, Math.min(20, Number(b.fee) || 0)),
-    km: Math.max(0, Math.min(500, Number(b.km) || 0)),
+    lines: sv.lines || lines,
+    total: sv.lines ? sv.total : clientTotal,
+    fee: sv.fee,
+    km: sv.km,
     email,
     phone: str(String(b.phone || "").replace(/[^\d+ ]/g, ""), 20),
     pay: "wa",
   };
+  if (sv.items) rec.items = sv.items;
+  if (!sv.lines) rec.priceNote = "Preise nicht geprüft (Warenkorb fehlte) – bitte in WhatsApp bestätigen";
+  else if (Math.round(clientTotal * 100) !== Math.round(sv.total * 100)) rec.priceNote = "Browser zeigte " + eurS(clientTotal) + ", richtig sind " + eurS(sv.total);
+  if (lief && sv.feeOpen) rec.priceNote = (rec.priceNote ? rec.priceNote + "; " : "") + "Liefergebühr konnte nicht berechnet werden – bitte in WhatsApp nennen";
   await setOrderNo(env, rec, false);
   await setJSON(kv, "o:" + id, rec, { expirationTtl: ORDER_TTL_S });
   await sendConfirm(env, rec);
   await queueOpen(env, id, ["confirm"]);
   await saveAcctFromOrder(env, b.token, { name, phone: rec.phone, ...(lief ? addrPartsOf(b) : {}), fulfil: rec.type, cart: cartOf(b.cart) }, rec);
-  return json({ ok: true, no: rec.no });
+  return json({ ok: true, no: rec.no, total: rec.total, fee: rec.fee });
+}
+// WhatsApp-Anfrage: Warenkorb mit den gleichen Regeln wie beim Bestellen bepreisen; Liefergebühr über die Fahrstrecke.
+// Fehlt der Warenkorb (alte Seite im Browser-Cache) oder ist er ungültig, bleibt die Anfrage möglich, wird aber markiert.
+async function waPricing(env, req, b, lief, addr) {
+  const out = { lines: null, total: 0, items: null, fee: 0, km: 0, feeOpen: false };
+  try {
+    const menu = await (await env.ASSETS.fetch(new URL("/menu.json", req.url))).json();
+    const PR = ((await getJSON(env.DATA, "prices")) || {}).prices || {};
+    const pm = await getJSON(env.DATA, "pmode");
+    const mode = lief ? "e" : pm && pm.until > Date.now() && (pm.mode === "d" || pm.mode === "e") ? pm.mode : autoMode();
+    const p = priceCart(menu, PR, mode, b.cart);
+    if (!p.error) {
+      out.lines = p.lines.map((x) => `${x.qty}x ${x.name} – ${eurS(x.unit * x.qty)}` + x.det.map((d) => `\n   ${d}`).join("") + (x.note ? `\n   Anmerkung: ${x.note}` : ""));
+      out.total = p.sum;
+      out.items = p.lines.map((x) => ({ key: x.key, name: x.name, det: x.det, note: x.note, qty: x.qty, unit: x.unit, cat: x.cat }));
+    }
+  } catch (e) { console.log("WhatsApp-Preisprüfung Fehler", String(e)); }
+  if (lief) {
+    try {
+      if (!env.GOOGLE_MAPS_KEY || addr.length < 6) throw new Error("keine Route");
+      let a = addr;
+      if (!/\d{5}/.test(a) && !a.includes(",")) a += ", Krefeld";
+      const r = await routeKm(env, a);
+      if (r.error) throw new Error(r.error);
+      out.fee = tierFor(r.km).fee;
+      out.km = Math.round(r.km * 10) / 10;
+    } catch (e) { out.feeOpen = true; }
+  }
+  return out;
 }
 
 // ---------- Kundenkonten: Datenbank Cloudflare D1 ("pizzeria-kunden", Speicherort EU), Anmeldung mit E-Mail und Passwort ----------
@@ -806,10 +843,12 @@ async function handleCheckout(b, req, env) {
   if (Math.round(Number(b.clientTotal) * 100) !== Math.round(total * 100)) return json({ error: "mismatch", total }, 409);
   // Bestellung bis zur Zahlung zwischenspeichern (2 Stunden)
   const t0 = Date.now();
-  const id = `${t0}:${Math.random().toString(36).slice(2, 8)}`;
+  const id = `${t0}:${rndHex(6)}`;
+  // Geheimer Schlüssel für die Bestellverfolgung auf der Website: nur wer ihn hat, sieht den Stand (P1.3)
+  const trk = rndHex(16);
   const lines = priced.lines.map((x) => `${x.qty}x ${x.name} – ${eurS(x.unit * x.qty)}` + x.det.map((d) => `\n   ${d}`).join("") + (x.note ? `\n   Anmerkung: ${x.note}` : ""));
   if (vorOrt) {
-    const rec = { id, t: t0, name, type: lief ? "Lieferung" : "Abholung", addr, time: wt.time, date: wt.date, review: !!b.review, loyal, note: str(b.note, 500), lines, total: priced.sum, fee, km, tip, driveMin, email: mail, invEmail, billAddr, phone, items: priced.lines.map((x) => ({ key: x.key, name: x.name, det: x.det, note: x.note, qty: x.qty, unit: x.unit, cat: x.cat, desc: x.desc })), paid: false, pay: "vorort" };
+    const rec = { id, t: t0, name, type: lief ? "Lieferung" : "Abholung", addr, time: wt.time, date: wt.date, review: !!b.review, loyal, note: str(b.note, 500), lines, total: priced.sum, fee, km, tip, driveMin, email: mail, invEmail, billAddr, phone, items: priced.lines.map((x) => ({ key: x.key, name: x.name, det: x.det, note: x.note, qty: x.qty, unit: x.unit, cat: x.cat, desc: x.desc })), paid: false, pay: "vorort", trk };
     await setOrderNo(env, rec, false);
     await setJSON(kv, `o:${id}`, rec, { expirationTtl: ORDER_TTL_S });
     // Kein Umsatz beim Eingang: gebucht wird erst, wenn die Bestellung als bezahlt markiert ist (markPaid)
@@ -817,15 +856,15 @@ async function handleCheckout(b, req, env) {
     await sendConfirm(env, rec);
     await queueOpen(env, id, ["tg", "confirm"]);
     await saveAcctFromOrder(env, b.token, acctData, rec);
-    return json({ ok: true, no: rec.no, id });
+    return json({ ok: true, no: rec.no, id, trk });
   }
-  await setJSON(kv, `p:${id}`, { id, t: t0, name, type: lief ? "Lieferung" : "Abholung", addr, time: wt.time, date: wt.date, review: !!b.review, loyal, note: str(b.note, 500), lines, total: priced.sum, fee, km, tip, driveMin, email: mail, billAddr, phone, items: priced.lines.map((x) => ({ key: x.key, name: x.name, det: x.det, note: x.note, qty: x.qty, unit: x.unit, cat: x.cat, desc: x.desc })), invEmail, cid: ((await acctFromToken(env, b.token)) || {}).id || null, cart: acctData.cart, paid: false, pay: "stripe" }, { expirationTtl: 7200 });
+  await setJSON(kv, `p:${id}`, { id, t: t0, name, type: lief ? "Lieferung" : "Abholung", addr, time: wt.time, date: wt.date, review: !!b.review, loyal, note: str(b.note, 500), lines, total: priced.sum, fee, km, tip, driveMin, email: mail, billAddr, phone, items: priced.lines.map((x) => ({ key: x.key, name: x.name, det: x.det, note: x.note, qty: x.qty, unit: x.unit, cat: x.cat, desc: x.desc })), invEmail, cid: ((await acctFromToken(env, b.token)) || {}).id || null, cart: acctData.cart, paid: false, pay: "stripe", trk }, { expirationTtl: 7200 });
   // Stripe-Checkout-Sitzung anlegen
   const origin = new URL(req.url).origin;
   const p = new URLSearchParams();
   p.set("mode", "payment");
   p.set("locale", "de");
-  p.set("success_url", origin + "/?bezahlt=1&o=" + encodeURIComponent(id));
+  p.set("success_url", origin + "/?bezahlt=1&o=" + encodeURIComponent(id) + "&t=" + trk);
   p.set("cancel_url", origin + "/?bezahlt=0");
   p.set("client_reference_id", id.replace(":", "-"));
   p.set("metadata[order_id]", id);
@@ -1044,10 +1083,12 @@ async function handleApi(req, env) {
     if (path === "/ops") { const o = await getOps(env); return json({ wait: o.wait || null, delOff: !!o.delOff, out: o.out || [] }); }
     if (path === "/popular") return json((await getJSON(kv, "popular")) || { keys: [] });
     if (path === "/ordno") {
-      const oid = new URL(req.url).searchParams.get("id") || "";
+      const sp = new URL(req.url).searchParams, oid = sp.get("id") || "", tk = sp.get("t") || "";
       if (!/^\d+:[a-z0-9]+$/.test(oid)) return json({}, 400);
       const o = await getJSON(kv, "o:" + oid);
-      return json(o ? { no: o.no || null, paid: !!o.paid, st: o.status || "", type: o.type || "" } : {});
+      // Stand nur mit passendem geheimem Schlüssel. Bestellungen von vor der Umstellung (ohne Schlüssel) laufen nach 5 Std. aus der Anzeige.
+      if (!o || (o.trk && !same(String(tk), String(o.trk)))) return json({});
+      return json({ no: o.no || null, paid: !!o.paid, st: o.status || "", type: o.type || "" });
     }
     if (path === "/config") return json({ route: !!env.GOOGLE_MAPS_KEY, pay: PAY_ENABLED && !!env.STRIPE_SECRET_KEY && !!env.STRIPE_WEBHOOK_SECRET, tg: (await kv.get("tgstatus")) || "-", rt: (await kv.get("rtstatus")) || "-", inv: !!env.RESEND_API_KEY, acct: !!env.DB, ts: env.TURNSTILE_SECRET ? TS_SITEKEY : "", tsv: (await kv.get("tsstatus")) || "-", iv: (await kv.get("invstatus")) || "-" });
     return json({ error: "not found" }, 404);
@@ -1141,6 +1182,8 @@ const dec = (s) =>
     .replace(/&nbsp;/g, " ").replace(/&#(\d+);/g, (_, n) => String.fromCharCode(+n));
 const pad = (n) => String(n).padStart(2, "0");
 
+// Texte von fremden Seiten: Tags und spitze Klammern entfernen, Länge begrenzen (Schutz vor eingeschleustem HTML/Script)
+const cleanText = (s, n) => dec(String(s || "")).replace(/<[^>]*>/g, " ").replace(/[<>]/g, "").replace(/\s+/g, " ").trim().slice(0, n);
 export function parseEvents(html) {
   const out = [];
   const items = html.split('class="archive-list__item"').slice(1);
@@ -1155,11 +1198,11 @@ export function parseEvents(html) {
     const open = Math.max(0, h * 60 + m - OFFEN_VOR_BEGINN_STUNDEN * 60);
     out.push({
       date: `${dm[3]}-${dm[2]}-${dm[1]}`,
-      title: tm ? dec(tm[1]) : sm[1],
-      subtitle: sub ? dec(sub[1]) : "",
+      title: cleanText(tm ? tm[1] : sm[1], 120) || "Veranstaltung",
+      subtitle: cleanText(sub ? sub[1] : "", 160),
       start: `${pad(h)}:${pad(m)}`,
       open: `${pad(Math.floor(open / 60))}:${pad(open % 60)}`,
-      url: `https://yayla-arena.de/event/${sm[1]}/`,
+      url: `https://yayla-arena.de/event/${encodeURIComponent(sm[1])}/`,
       _k: `${dm[3]}-${dm[2]}-${dm[1]}|${sm[1]}`,
     });
   }
