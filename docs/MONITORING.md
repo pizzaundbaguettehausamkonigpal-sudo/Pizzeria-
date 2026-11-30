@@ -42,7 +42,7 @@ Zwei Überwachungen anlegen:
 1. **Website im Handy öffnen.** Lädt sie, war es vermutlich nur kurz. Dann im Telegram-Bot „check“ schreiben.
 2. **Lädt die Website nicht:**
    - [Cloudflare-Status](https://www.cloudflarestatus.com) prüfen, ob es eine allgemeine Störung gibt.
-   - Im Cloudflare-Konto unter Workers & Pages → pizzeria → Deployments nachsehen, ob der letzte Deploy fehlgeschlagen ist. Die Website liegt im Konto „Abuzerkivanc31@gmail.com's Account“.
+   - Im Cloudflare-Konto unter Workers & Pages → pizzeria → Deployments nachsehen, ob der letzte Deploy fehlgeschlagen ist. Die Website liegt im Website-Konto, in dem der Worker „pizzeria“ läuft (nicht im separaten Geschäftskonto).
    - Bei einem kaputten Deploy: In GitHub die letzte Änderung rückgängig machen (im Telegram-Bot „↩️ Rückgängig“) oder in Cloudflare die vorherige Version wieder aktivieren (Deployments → ältere Version → „Rollback“).
 3. **`/api/health` meldet ein Problem**, die Website lädt aber: Der Eintrag unter `pruefungen` sagt, was fehlt:
    - `datenbank`: Cloudflare D1

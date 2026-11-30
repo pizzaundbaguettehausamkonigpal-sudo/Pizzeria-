@@ -6,7 +6,7 @@ Stand: 30.11.2026. Preise und Grenzen ändern sich. **Maßgeblich ist immer die 
 
 | Dienst | Wofür | Tarif heute | Laufende Kosten | Wann wird es teurer? |
 |---|---|---|---|---|
-| **Cloudflare Workers** (Konto „Abuzerkivanc31@gmail.com's Account“) | Website, Server, Zeitsteuerung | **Free** (im Dashboard geprüft am 30.11.2026) | 0 € | Siehe Abschnitt „Wichtigste Grenze“ |
+| **Cloudflare Workers** (Website-Konto, in dem der Worker „pizzeria“ läuft) | Website, Server, Zeitsteuerung | **Free** (im Dashboard geprüft am 30.11.2026) | 0 € | Siehe Abschnitt „Wichtigste Grenze“ |
 | Cloudflare KV | Bestellungen, Status, Umsatzbuch | im Free-Tarif enthalten | 0 € | ab 1.000 Schreibvorgängen am Tag (siehe unten) |
 | Cloudflare D1 | Kundenkonten, Zähler, Versand-Warteschlange | im Free-Tarif enthalten | 0 € | bei diesen Mengen praktisch nie |
 | Cloudflare R2 | Rechnungsarchiv | aktiviert, Gratisrahmen: 10 GB, 1 Mio. Schreib- und 10 Mio. Lesevorgänge pro Monat (laut Abo-Seite) | 0 € | erst bei sehr vielen Rechnungen (1 Rechnung ≈ 20–100 KB) |
