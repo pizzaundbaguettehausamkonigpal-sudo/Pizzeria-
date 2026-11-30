@@ -12,7 +12,7 @@ Stand: 30.11.2026. Preise und Grenzen ändern sich. **Maßgeblich ist immer die 
 | Cloudflare R2 | Rechnungsarchiv | aktiviert, Gratisrahmen: 10 GB, 1 Mio. Schreib- und 10 Mio. Lesevorgänge pro Monat (laut Abo-Seite) | 0 € | erst bei sehr vielen Rechnungen (1 Rechnung ≈ 20–100 KB) |
 | Google Maps Platform (Routes, Places) | Liefergebühr, Adressprüfung, Bewertung | Abrechnung über Google Cloud | je Abruf, nach einem monatlichen Freikontingent | bei vielen Lieferbestellungen mit neuen Adressen |
 | Stripe | Online-Zahlung | ohne Grundgebühr | Gebühr pro Zahlung (Prozent + Festbetrag) | wächst mit dem Online-Umsatz |
-| Resend | E-Mails (Bestätigung, Rechnung) | Free-Tarif | 0 € | Free-Tarif begrenzt die Mails pro Tag und Monat, bitte im Resend-Dashboard prüfen |
+| **Resend** | E-Mails (Bestätigung, Rechnung) | Free-Tarif: **100 Mails pro Tag, 3.000 pro Monat** (laut resend.com/pricing, 30.11.2026) | 0 € | **ab ca. 25 Bestellungen an einem Tag** (siehe unten) |
 | Telegram | Bestellmeldungen, Bot | kostenlos | 0 € | – |
 | GitHub | Quellcode, automatische Tests | kostenlos | 0 € | – |
 | IONOS | Domain pizzeria-koenigspalast.de | Vertrag | jährlich (siehe IONOS-Rechnung) | – |
@@ -39,6 +39,21 @@ Daraus folgt: Ab etwa **50–60 Bestellungen an einem Tag** wird es knapp. Mit P
 **Empfehlung:** Sobald an Eventtagen regelmäßig mehr als ca. 40 Bestellungen über die Website kommen, auf **Workers Paid** umstellen. Das kostet laut Cloudflare-Dashboard 5 $ pro Monat plus Nutzung, mit 10 Mio. Anfragen pro Monat inklusive und viel höheren KV-Grenzen. Das ist eine Kontoeinstellung, die die Inhaber selbst vornehmen (Cloudflare → Workers & Pages → Plans).
 
 **Eine weitere Grenze im Free-Tarif:** bis zu 10 ms Rechenzeit pro Anfrage (laut Dashboard). Das Erstellen des Rechnungs-PDFs ist die rechenintensivste Aufgabe. Wenn Rechnungen sporadisch fehlen und die Versand-Warteschlange „nicht zugestellt“ meldet, kann das die Ursache sein. Auch dann hilft Workers Paid.
+
+## Zweite wichtige Grenze: Resend (E-Mails) im Free-Tarif
+
+Pro Bestellung gehen **3 bis 5 Mails** raus (im Code gezählt):
+1. Bestellbestätigung an den Kunden
+2. „fertig zur Abholung“ bzw. „unterwegs“ an den Kunden
+3. Rechnungskopie an das Geschäftspostfach
+4. Rechnung an den Kunden, wenn angefordert
+5. „Hat's geschmeckt?“ am nächsten Tag, wenn angekreuzt
+
+Bei 100 Mails pro Tag ist die Grenze also bei **etwa 25 Bestellungen an einem Tag** erreicht. Das ist **früher als die KV-Grenze**. Darüber bleiben Mails liegen: Bestellungen, Zahlung und Telegram laufen weiter, die Versand-Warteschlange versucht es später erneut. Im Free-Tarif entstehen dabei **keine Zusatzkosten**.
+
+**Warnung:** Der Bot meldet in Telegram, sobald an einem Tag 80 Mails verschickt wurden, und einmal, wenn Resend Mails wegen der Grenze ablehnt. Der Selbsttest („check“) zeigt die Mails von heute an.
+
+**Abhilfe:** Resend **Pro** für 20 $ pro Monat: 50.000 Mails pro Monat, **keine Tagesgrenze**. Das reicht auch für sehr starke Eventtage. Umstellen im Resend-Konto (Inhaber).
 
 ## Was das System spart
 

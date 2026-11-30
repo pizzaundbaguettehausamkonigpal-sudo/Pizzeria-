@@ -69,9 +69,43 @@ export async function runOutbox(env) {
 
 export async function sendMail(env, to, subject, text, filename, pdf) {
   const r = await fetch("https://api.resend.com/emails", { method: "POST", headers: { Authorization: "Bearer " + env.RESEND_API_KEY, "content-type": "application/json" }, body: JSON.stringify({ from: env.INVOICE_FROM || "Pizza & Baguettehaus am Königspalast <rechnung@pizzeria-koenigspalast.de>", to: [to], reply_to: INV_COPY_TO, subject, text, attachments: pdf ? [{ filename, content: b64(pdf) }] : undefined }) });
-  if (!r.ok) console.log("Rechnungs-Mail fehlgeschlagen", r.status, (await r.text()).slice(0, 200));
+  let err = "";
+  if (!r.ok) { err = (await r.text()).slice(0, 200); console.log("Rechnungs-Mail fehlgeschlagen", r.status, err); }
   await putStatus(env.DATA, "mailstatus", (r.ok ? "ok " : "fehler-" + r.status + " ") + new Date().toISOString());
+  await countMail(env, r.ok, r.status, err);
   return r.ok;
+}
+
+// ---------- Mail-Zähler (Grenze des Mail-Dienstes) ----------
+// Resend im Gratistarif: höchstens 100 Mails pro Tag und 3.000 pro Monat. Pro Bestellung gehen 3–5 Mails raus,
+// die Grenze ist also bei etwa 25 Bestellungen am Tag erreicht. Darüber bleiben Mails liegen (Bestellungen gehen nicht verloren).
+// Gezählt wird in D1 (Tabelle counters, "mail:JJJJ-MM-TT", Tag nach UTC wie bei Resend), damit KV nicht zusätzlich belastet wird.
+// Telegram-Warnung einmal bei MAIL_WARN Mails am Tag und einmal, wenn Resend Mails wegen der Grenze ablehnt.
+export const MAIL_WARN = 80, MAIL_DAY_LIMIT = 100;
+const TIP = "\n\nAbhilfe: Bei resend.com den Tarif auf „Pro“ umstellen (20 $ im Monat, keine Tagesgrenze, 50.000 Mails im Monat). Das machen die Inhaber im Resend-Konto.";
+export async function countMail(env, ok, status, err) {
+  if (!env.DB) return 0;
+  try {
+    const D = await db(env), day = new Date().toISOString().slice(0, 10);
+    if (ok) {
+      const r = await D.prepare("INSERT INTO counters (name, val) VALUES (?, 1) ON CONFLICT(name) DO UPDATE SET val = val + 1 RETURNING val").bind("mail:" + day).first();
+      const n = Number(r && r.val) || 0;
+      if (n === MAIL_WARN) await tgAll(env, "📧 Heute sind schon " + n + " E-Mails verschickt worden. Im Gratistarif des Mail-Dienstes gehen höchstens " + MAIL_DAY_LIMIT + " pro Tag raus (neuer Tag ab 1 Uhr nachts, im Sommer ab 2 Uhr). Danach kommen Bestätigungen und Rechnungen erst später an. Bestellungen kommen weiter normal an." + TIP);
+      return n;
+    }
+    // Ablehnung wegen Kontingent (Tages- oder Monatsgrenze): nur einmal am Tag melden
+    if (status === 429 && /quota|limit/i.test(err || "")) {
+      const r = await D.prepare("INSERT OR IGNORE INTO counters (name, val) VALUES (?, 1)").bind("mailquota:" + day).run();
+      if (r && r.meta && r.meta.changes) await tgAll(env, "⚠️ Der Mail-Dienst lehnt gerade E-Mails ab, weil die Grenze des Gratistarifs erreicht ist (" + (/month/i.test(err) ? "Monatsgrenze 3.000" : "Tagesgrenze " + MAIL_DAY_LIMIT) + "). Bestellungen kommen weiter an. Bestätigungen und Rechnungen werden automatisch später erneut versucht; fehlende Rechnungen lassen sich mit „rechnung NR“ nachschicken." + TIP);
+    }
+  } catch (e) { console.log("Mail-Zähler-Fehler", String(e)); }
+  return 0;
+}
+
+// Mails heute (für Status-Anzeigen)
+export async function mailsToday(env) {
+  if (!env.DB) return null;
+  try { const D = await db(env); const r = await D.prepare("SELECT val FROM counters WHERE name = ?").bind("mail:" + new Date().toISOString().slice(0, 10)).first(); return Number(r && r.val) || 0; } catch (e) { return null; }
 }
 
 // Bestellbestätigung per E-Mail an den Kunden (jede Bestellung): Bestellnummer, Artikel, Betrag, bei Lieferung voraussichtliche Ankunft.
