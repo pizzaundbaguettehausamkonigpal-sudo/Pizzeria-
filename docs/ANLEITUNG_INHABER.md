@@ -110,6 +110,17 @@ Im Inhaberbereich auf **📖 Speisekarte bearbeiten** tippen. Dort steht alles, 
 - Gerichte werden **nie gelöscht, nur ausgeblendet**, damit alte Bestellungen, Rechnungen und „Nochmal bestellen“ stimmen.
 - „nur geänderte“ zeigt alles, was vom Original abweicht.
 
+### Erinnerungen in Telegram
+
+Der Bot erinnert 15 Minuten vorher an **alle Lieferungen** (zusätzlich um die Fahrzeit früher) und an **Abholungen mit Wunschzeit**. Wurde die Bestellung schon auf „Fertig“ (Abholung) bzw. „Unterwegs“ (Lieferung) gesetzt, kommt keine Erinnerung.
+
+**Eigener Klingelton für Erinnerungen (zweiter Bot):**
+1. In Telegram **@BotFather** öffnen, `/newbot` schicken, Namen vergeben (z. B. „Pizzeria Erinnerungen“).
+2. Den angezeigten Schlüssel in Cloudflare beim Worker „pizzeria“ als Secret **REMIND_BOT_TOKEN** speichern. Den Schlüssel niemandem schicken.
+3. Jeder, der Bestellungen bekommt, öffnet den neuen Bot, tippt auf **Start** und wählt dort seinen Ton.
+
+Solange das nicht gemacht ist, kommen die Erinnerungen im normalen Bestell-Chat.
+
 Gut zu wissen:
 - Nach dem Anmelden bleibt man 12 Stunden angemeldet, solange der Tab offen ist. **Abmelden** beendet die Sitzung sofort.
 - Nach **5 falschen PINs** ist das Gerät 15 Minuten gesperrt. Bei sehr vielen Fehlversuchen von verschiedenen Geräten kommt eine Warnung in Telegram.

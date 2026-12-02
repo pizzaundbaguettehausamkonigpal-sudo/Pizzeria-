@@ -14,6 +14,7 @@ import { cleanupAccounts } from "./lib/konten.js";
 import { handleApi } from "./lib/api.js";
 import { refreshEvents } from "./lib/termine.js";
 import { runAsk } from "./lib/rueckfrage.js";
+import { runReminders } from "./lib/erinnerung.js";
 import { selfCheck } from "./lib/selbsttest.js";
 export { parseEvents } from "./lib/termine.js";
 export { validateMenu } from "./lib/speisekarte.js";
@@ -30,7 +31,7 @@ export default {
   async scheduled(event, env, ctx) {
     // Herzschlag für /api/health: alle 20 Minuten (spart KV-Schreibvorgänge)
     if (new Date().getUTCMinutes() % 20 === 0) ctx.waitUntil(env.DATA.put("cronlast", String(Date.now())).catch(() => {}));
-    if (event.cron === "*/2 * * * *") ctx.waitUntil(Promise.all([runAsk(env).catch((e) => console.log("Rückfrage-Fehler", String(e))), refreshRating(env), dailyReport(env), reviewMails(env), runOutbox(env)]));
+    if (event.cron === "*/2 * * * *") ctx.waitUntil(Promise.all([runAsk(env).catch((e) => console.log("Rückfrage-Fehler", String(e))), refreshRating(env), dailyReport(env), reviewMails(env), runOutbox(env), runReminders(env)]));
     else ctx.waitUntil(Promise.all([refreshEvents(env), monthlyReport(env), cleanupAccounts(env), computePopular(env), new Date().getUTCHours() === 6 ? selfCheck(env, false).catch((e) => console.log("Selbsttest-Fehler", String(e))) : null]));
   },
 };

@@ -1,5 +1,6 @@
 // Stripe-Webhook: Zahlung, Idempotenz, Betragsprüfung, Erstattungen
 // Teil von src/worker.js (aufgeteilt in Paket 13). Verweise auf andere Teile stehen in den import-Zeilen.
+import { planReminder } from "./erinnerung.js";
 import { ORDER_TTL_S, eurC, getJSON, json, orderCents, same, setJSON, str, ymOf } from "./basis.js";
 import { db, setOrderNo } from "./datenbank.js";
 import { queueOpen, sendConfirm } from "./versand.js";
@@ -91,6 +92,7 @@ export async function processStripeEvent(env, ev) {
       await sendConfirm(env, await getJSON(kv, "o:" + id));
       { const fin = await getJSON(kv, "o:" + id); if (fin && fin.cid) await addCustOrder(env, fin.cid, fin, fin.cart); }
       await queueOpen(env, id, ["tg", "invoice", "confirm"]);
+      await planReminder(env, await getJSON(kv, "o:" + id));
     }
   }
 }

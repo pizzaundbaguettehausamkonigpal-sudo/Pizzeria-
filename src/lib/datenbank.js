@@ -46,6 +46,8 @@ export async function db(env) {
       env.DB.prepare("CREATE TABLE IF NOT EXISTS stripe_events (id TEXT PRIMARY KEY, type TEXT, t INTEGER NOT NULL)"),
       env.DB.prepare("CREATE TABLE IF NOT EXISTS outbox (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, ref TEXT NOT NULL, tries INTEGER NOT NULL DEFAULT 0, next_at INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'open', last_err TEXT DEFAULT '', created INTEGER NOT NULL, UNIQUE(kind, ref))"),
       env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_outbox_due ON outbox(status, next_at)"),
+      env.DB.prepare("CREATE TABLE IF NOT EXISTS reminders (ref TEXT PRIMARY KEY, due INTEGER NOT NULL, target INTEGER NOT NULL, sent INTEGER NOT NULL DEFAULT 0)"),
+      env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_reminders_due ON reminders(sent, due)"),
     ]);
     dbInit = true;
   }
