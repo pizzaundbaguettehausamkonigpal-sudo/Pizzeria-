@@ -50,7 +50,7 @@ Quelle: eure Rezepturen und die Angaben der Lieferanten (Zutatenlisten auf Verpa
 | `pizza\|7` | Tonno (Thunfisch) |  |  |
 | `pizza\|8` | Monte (Schinken, Salami) |  |  |
 | `pizza\|9` | Rustica (Salami, Champignons) |  |  |
-| `pizza\|10` | Saporito (Chicken, Champignons) |  |  |
+| `pizza\|10` | Saporito (Schinken, Champignons) |  |  |
 | `pizza\|11` | Hawaii (Schinken, Ananas) |  |  |
 | `pizza\|12` | Tutto (Schinken, Salami, Champignons) |  |  |
 | `pizza\|13` | Vegetale (Champignons, Paprika, Mais, gekochtes Ei) |  |  |
