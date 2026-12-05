@@ -5,7 +5,7 @@ import { deliveryDone, queueOpen } from "./versand.js";
 import { wishStr } from "./oeffnung.js";
 import { getOps, opsCommand, outLabel, setOrderStatus } from "./laden.js";
 import { askClaude, claudeFix, demoError, fixMarkup, prDecision } from "./claude.js";
-import { sendInvoice } from "./rechnung.js";
+import { hasInvoice, sendInvoice } from "./rechnung.js";
 import { archiveInfo, stornoAsk, stornoDo } from "./archiv.js";
 import { selfCheck } from "./selbsttest.js";
 import { PAY_METHODS, addLedger, setLedgerMethod } from "./umsatz.js";
@@ -39,12 +39,12 @@ export async function notifyTelegram(env, rec) {
       rec.email ? "E-Mail: " + rec.email : "",
       "",
       ...(rec.lines || []),
-      rec.tip ? "Trinkgeld (Aufrundung auf Mindestbestellwert): " + eurS(rec.tip) : "",
+      rec.tip ? "Aufschlag auf den Mindestbestellwert: " + eurS(rec.tip) : "",
       rec.loyal ? "🎁 Treue-Rabatt (10. Bestellung): −" + eurS(rec.loyal) + " (schon abgezogen)" : "",
       rec.note ? "\nAnmerkung: " + rec.note : "",
       "",
       (rec.paid ? "Gesamt bezahlt: " : "Zu zahlen bei Abholung/Lieferung (bar oder Karte): ") + eurS(total) + (rec.fee ? " (inkl. " + eurS(rec.fee) + " Liefergebühr)" : ""),
-      !rec.paid && rec.no ? "\n💶 Sobald bezahlt ist, unten auf „Bar bezahlt“ oder „Karte bezahlt“ tippen (oder „" + rec.no + " bezahlt“ schreiben). Erst dann zählt die Bestellung zum Umsatz." + (rec.invEmail ? " Die angeforderte Rechnung geht dann an den Kunden." : "") : "",
+      !rec.paid && rec.no ? "\n💶 Sobald bezahlt ist, unten auf „Bar bezahlt“ oder „Karte bezahlt“ tippen (oder „" + rec.no + " bezahlt“ schreiben). Erst dann zählt die Bestellung zum Umsatz." : "",
     ].filter((x, i, a) => x !== "" || (a[i - 1] !== "" && i > 0)).join("\n").slice(0, 4000);
     // Mehrere Empfänger: TELEGRAM_CHAT_ID darf eine Liste sein (Komma getrennt)
     const ids = String(chat).split(/[\s,;]+/).filter(Boolean);
@@ -177,7 +177,7 @@ export async function menuAction(env, chat, isOwn, p, msgId) {
     rows.push([{ text: "✅ Alles wieder verfügbar", callback_data: "m:o:all" }], BACK);
     return tgShow(env, chat, msgId, "🥫 Ausverkauft\nOben: Teig und Baguettes. Darunter die Zutaten.\nAntippen schaltet um: ✅ = verfügbar, ⛔ = ausverkauft. Was aus ist, kann auf der Website nicht bestellt werden.\n\nAktuell aus: " + (o.out.map(outLabel).join(", ") || "nichts") + "\n\nEinzelne Gerichte per Nachricht, z. B. „hawaii aus“ / „hawaii an“.", { inline_keyboard: rows });
   }
-  if (a === "ord") return tgShow(env, chat, msgId, "🧾 Bestellungen & Rechnungen\n\n• Neue Bestellungen kommen automatisch hier rein – mit den Knöpfen ✅ Angenommen, 🍕 Fertig und 🛵 Unterwegs. Der Kunde bekommt dazu eine E-Mail.\n• Vor-Ort-Bestellung bezahlt? Unter der Bestellung auf „💶 Bar bezahlt“ oder „💳 Karte bezahlt“ tippen (oder z. B. „12 bar“ / „12 karte“ schreiben). Erst dann zählt sie zum Umsatz, und die Rechnung geht automatisch raus.\n• Online bezahlte Bestellungen haben schon eine Rechnung.\n• Rechnung nochmal schicken (z. B. Kunde hat sie nicht bekommen): „rechnung 12“ schreiben.\n• Falsch als bezahlt markiert oder Geld zurückgegeben? „storno 12“ (nur Inhaber) erstellt eine Stornorechnung und bucht den Umsatz zurück.\n• Alle Rechnungen werden automatisch im Archiv (Cloudflare R2) abgelegt: „archiv“ zeigt den Stand.\n• Geht eine Nachricht oder Mail mal nicht raus, versucht es das System automatisch erneut. Klappt es nach mehreren Stunden nicht, kommt hier eine Warnung.\n• Jeden Abend um 23:30 kommt der Tagesbericht.", { inline_keyboard: [BACK] });
+  if (a === "ord") return tgShow(env, chat, msgId, "🧾 Bestellungen & Rechnungen\n\n• Neue Bestellungen kommen automatisch hier rein – mit den Knöpfen ✅ Angenommen, 🍕 Fertig und 🛵 Unterwegs. Der Kunde bekommt dazu eine E-Mail.\n• Vor-Ort-Bestellung bezahlt? Unter der Bestellung auf „💶 Bar bezahlt“ oder „💳 Karte bezahlt“ tippen (oder z. B. „12 bar“ / „12 karte“ schreiben). Erst dann zählt sie zum Umsatz. Eine Rechnung erstellt das System dafür nicht: Bitte in die Kasse eintragen und die Rechnung bei Bedarf dort ausstellen.\n• Online bezahlte Bestellungen bekommen automatisch eine Rechnung, sie wird im Archiv (Cloudflare R2) abgelegt: „archiv“ zeigt den Stand.\n• Rechnung nochmal schicken: „rechnung 12“ schreiben.\n• „storno 12“ (nur Inhaber) storniert früher ausgestellte Rechnungen für Zahlungen vor Ort.\n• Am 1. jedes Monats kommt die Abrechnung der Online-Einnahmen per E-Mail.\n• Geht eine Nachricht oder Mail mal nicht raus, versucht es das System automatisch erneut. Klappt es nach mehreren Stunden nicht, kommt hier eine Warnung.\n• Jeden Abend um 23:30 kommt der Tagesbericht.", { inline_keyboard: [BACK] });
   if (a === "chk") { await tgShow(env, chat, msgId, "🔍 Website wird geprüft …", { inline_keyboard: [BACK] }); const ct = await selfCheck(env, true); return tgApi(env, "sendMessage", { chat_id: chat, text: ct.slice(0, 4000), reply_markup: isOwn ? fixMarkup(env, ct) : undefined }); }
   if (a === "help") { const t = await opsCommand(env, "hilfe"); return tgShow(env, chat, msgId, t, { inline_keyboard: [BACK] }); }
   if (a === "ask" || a === "acc") {
@@ -199,7 +199,7 @@ export async function accessReply(env, chat, key, msgId) {
   return tgApi(env, "sendMessage", { chat_id: chat, text, disable_web_page_preview: true, reply_markup: { inline_keyboard: [[{ text: "🔗 " + a.n + " öffnen", url: a.u }], [{ text: "⬅️ Alle Dienste", callback_data: "acc:menu" }]] } });
 }
 
-// Holt neue Telegram-Nachrichten: "12 bezahlt" markiert Bestellung 12 als bezahlt (Rechnung geht raus), Ja/Nein für die Rückfrage
+// Holt neue Telegram-Nachrichten: "12 bezahlt" markiert Bestellung 12 als bezahlt (Buchung ins Umsatzbuch, keine Rechnung), Ja/Nein für die Rückfrage
 export async function tgUpdates(env, kv, ids) {
   // Webhook aktiv: Telegram liefert Nachrichten sofort an /api/tg-webhook; hier nur noch die Ja/Nein-Antworten abholen
   if ((await kv.get("tgwh")) === "1") {
@@ -295,7 +295,7 @@ export async function tgProcess(env, ids, list) {
   return out;
 }
 
-// Vor-Ort-Bestellung als bezahlt markieren und Rechnung verschicken (an die Geschäftsmail, bei Anforderung auch an den Kunden)
+// Vor-Ort-Bestellung als bezahlt markieren (zählt zum Umsatz). Eine Rechnung entsteht dafür nicht.
 // method: "bar" | "karte" | "" (Art nicht angegeben, z. B. „12 bezahlt“)
 export async function markPaid(env, no, chat, method) {
   method = String(method || "");
@@ -320,16 +320,14 @@ export async function markPaid(env, no, chat, method) {
     rec.paidAt = Date.now();
     if (PAY_METHODS[method]) rec.payMethod = method;
     await setJSON(kv, "o:" + rec.id, rec, { expirationTtl: ORDER_TTL_S });
-    await sendInvoice(env, rec);
     await addLedger(env, rec);
-    const invQ = (await queueOpen(env, rec.id, ["invoice"])).length > 0;
-    return reply("✅ Bestellung Nr. " + no + " (" + rec.name + ") ist als bezahlt markiert" + (rec.payMethod ? " (" + PAY_METHODS[rec.payMethod] + ")." : ".") + (rec.invNo ? "\n🧾 Rechnung " + rec.invNo + (rec.invEmail ? (rec.invCust ? " wurde an " + rec.invEmail + " geschickt." : " konnte NICHT an " + rec.invEmail + " geschickt werden.") : " ging an die Geschäftsmail (der Kunde hat keine Rechnung angefordert).") : "\n⚠️ Die Rechnung konnte nicht erstellt werden.") + (invQ ? "\n🔁 Der Rechnungsversand wird automatisch wiederholt. Sofort neu versuchen: „rechnung " + no + "“." : ""));
+    return reply("✅ Bestellung Nr. " + no + " (" + rec.name + ") ist als bezahlt markiert" + (rec.payMethod ? " (" + PAY_METHODS[rec.payMethod] + ")." : ".") + "\n🧾 Für Zahlungen vor Ort erstellt das System keine Rechnung. Bitte den Betrag in die Kasse eintragen; eine Rechnung bei Bedarf dort ausstellen.");
   } catch (e) {
     return reply("⚠️ Fehler beim Markieren von Nr. " + no + ".");
   }
 }
 
-// „rechnung 12“: Rechnung (gleiche Rechnungsnummer) erneut an die Geschäftsmail und, falls angefordert, an den Kunden schicken
+// „rechnung 12“: vorhandene Rechnung (gleiche Rechnungsnummer) erneut verschicken
 export async function resendInvoice(env, no, chat) {
   const kv = env.DATA;
   const reply = (t) => tgApi(env, "sendMessage", { chat_id: chat, text: t });
@@ -338,7 +336,7 @@ export async function resendInvoice(env, no, chat) {
     const rec = id && (await getJSON(kv, "o:" + id));
     if (!rec) return reply("❓ Bestellung Nr. " + no + " wurde nicht gefunden (Bestellungen werden nach 30 Tagen gelöscht).");
     if (rec.pay === "wa") return reply("ℹ️ Nr. " + no + " ist eine WhatsApp-Anfrage. Dafür gibt es keine Rechnung.");
-    if (!(rec.paid || rec.cashPaid)) return reply("ℹ️ Nr. " + no + " ist noch nicht bezahlt. Erst „" + no + " bar“ oder „" + no + " karte“, dann geht die Rechnung automatisch raus.");
+    if (!hasInvoice(rec)) return reply("ℹ️ Für Nr. " + no + " gibt es keine Rechnung vom System. Rechnungen entstehen nur bei Online-Zahlung; bei Zahlung vor Ort bitte in der Kasse ausstellen.");
     if (!env.RESEND_API_KEY) return reply("⚠️ Der Mailversand ist nicht eingerichtet (RESEND_API_KEY fehlt).");
     rec.invBiz = false;
     rec.invCust = false;
@@ -348,8 +346,8 @@ export async function resendInvoice(env, no, chat) {
     const ok = deliveryDone(env, "invoice", fin);
     if (!ok) await queueOpen(env, rec.id, ["invoice"]);
     return reply(ok
-      ? "🧾 Rechnung " + fin.invNo + " zu Nr. " + no + " wurde erneut verschickt: an die Geschäftsmail" + (fin.invEmail ? " und an " + fin.invEmail : "") + "."
-      : "⚠️ Rechnung " + (fin.invNo || "") + " zu Nr. " + no + " konnte gerade nicht verschickt werden" + (fin.invBiz && fin.invEmail ? " (Geschäftsmail ok, Kunde " + fin.invEmail + " nicht)" : "") + ". Der Versand wird automatisch wiederholt.");
+      ? "🧾 Rechnung " + fin.invNo + " zu Nr. " + no + " wurde erneut verschickt."
+      : "⚠️ Rechnung " + (fin.invNo || "") + " zu Nr. " + no + " konnte gerade nicht verschickt werden. Der Versand wird automatisch wiederholt.");
   } catch (e) {
     return reply("⚠️ Fehler beim erneuten Senden der Rechnung zu Nr. " + no + ".");
   }

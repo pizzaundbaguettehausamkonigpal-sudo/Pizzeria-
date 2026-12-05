@@ -11,7 +11,7 @@ Diese Anleitung ist für den Ladenalltag. Technik muss man dafür nicht verstehe
 | Was passiert | Was ihr tut |
 |---|---|
 | Eine **neue Bestellung** kommt | Telegram meldet sie. Tippt auf **✅ Angenommen**, dann **🍕 Fertig** bzw. **🛵 Unterwegs**. Der Kunde bekommt dazu eine E-Mail. |
-| Ein Kunde **zahlt vor Ort** | Unter der Bestellung auf **💶 Bar bezahlt** oder **💳 Karte bezahlt** tippen. Erst dann zählt sie zum Umsatz, und die Rechnung geht raus. |
+| Ein Kunde **zahlt vor Ort** | Unter der Bestellung auf **💶 Bar bezahlt** oder **💳 Karte bezahlt** tippen. Erst dann zählt sie zum Umsatz. Eine Rechnung erstellt das System dafür **nicht**: Betrag in die Kasse eintragen. |
 | Etwas ist **ausverkauft** | Im Telegram-Menü **🥫 Ausverkauft / wieder da** tippen oder z. B. „sucuk aus“ schreiben. |
 | Es ist **viel los** | **⏱ Wartezeit** im Menü, z. B. 45 Minuten. Das gilt für die Zeit, die den Kunden genannt wird. |
 | **Keine Lieferungen** möglich | Menü **🏪 Laden & Lieferung** → **🛵 Lieferung PAUSIEREN**. Kunden können dann nur noch abholen. |
@@ -39,15 +39,17 @@ Diese Anleitung ist für den Ladenalltag. Technik muss man dafür nicht verstehe
 
 ### Bezahlt vor Ort
 - **💶 Bar bezahlt** oder **💳 Karte bezahlt** antippen. Alternativ schreiben: „12 bar“ oder „12 karte“ (12 = Bestellnummer).
-- Hat der Kunde eine Rechnung gewünscht, geht sie danach automatisch an ihn. Eine Kopie geht immer an die Geschäftsmail.
+- Für Zahlungen vor Ort erstellt das System **keine Rechnung** und legt nichts ins Archiv. Jede Bar- und Kartenzahlung gehört vollständig in die **Kasse**.
+- Will der Kunde eine Rechnung, stellt sie der Fahrer bzw. der Laden aus (aus der Kasse oder vom Rechnungsblock). Die Fahrer brauchen dafür eine Möglichkeit.
 - Wer nur „12 bezahlt“ schreibt, markiert die Bestellung ohne Zahlart. Die Zahlart lässt sich mit „12 bar“ bzw. „12 karte“ nachtragen.
 
 ### Rechnung erneut schicken
-- „**rechnung 12**“ schreiben. Die Rechnung geht noch einmal raus, mit derselben Rechnungsnummer.
+- Nur für **online bezahlte** Bestellungen (und früher ausgestellte Rechnungen): „**rechnung 12**“ schreiben. Die Rechnung geht noch einmal raus, mit derselben Rechnungsnummer.
 
 ### Fehler beim Bezahlt-Markieren oder Geld zurückgegeben (nur Inhaber)
 - „**storno 12**“ schreiben. Der Bot fragt sicherheitshalber nach: **↩️ Ja, stornieren** oder **Abbrechen**.
-- Dann entsteht eine **Stornorechnung** (S-1, S-2 …), und der Umsatz wird zurückgebucht. Die Original-Rechnung bleibt im Archiv.
+- Danach wird der Umsatz zurückgebucht. Bitte auch die Kasse prüfen.
+- Nur wenn es zu der Bestellung noch eine früher ausgestellte Rechnung gibt, entsteht zusätzlich eine **Stornorechnung** (S-1, S-2 …). Die Original-Rechnung bleibt im Archiv.
 - **Online bezahlte** Bestellungen werden **in Stripe erstattet** (stripe.com → Zahlungen → Zahlung → „Erstatten“). Die Erstattung meldet der Bot automatisch (↩️).
 
 ### WhatsApp-Anfragen
@@ -133,12 +135,12 @@ Gut zu wissen:
 | Wann | Was |
 |---|---|
 | bei jeder Bestellung | Telegram-Nachricht, Bestätigungsmail an den Kunden |
-| bei Zahlung | Rechnung (PDF) an die Geschäftsmail und, falls gewünscht, an den Kunden; Ablage im **Rechnungsarchiv** |
+| bei **Online-Zahlung** | Rechnung (PDF) an die Geschäftsmail und, falls gewünscht, an den Kunden; Ablage im **Rechnungsarchiv** |
 | geht etwas nicht raus | automatische Wiederholung über mehrere Stunden; klappt es gar nicht, kommt eine ⚠️-Warnung |
 | alle 6 Stunden | Termine der YAYLA Arena aktualisieren; ändert sich die Arena-Seite, kommt eine Warnung |
 | täglich ca. 7–8 Uhr | **Selbsttest**: Meldung nur, wenn etwas nicht stimmt, mit Knopf „Mit Claude beheben“ |
 | täglich 23:30 | **Tagesbericht** in Telegram |
-| am 1. jedes Monats | **Monatsabrechnung** per Mail an die Geschäftsmail, mit zwei Excel-Dateien (Bestellungen und Artikel) |
+| am 1. jedes Monats | **Online-Abrechnung** per Mail an die Geschäftsmail: PDF und zwei Excel-Dateien (Bestellungen und Artikel), nur online bezahlte Bestellungen, mit 7 %/19 %, Erstattungen sowie Stripe-Gebühren und Auszahlungen, soweit abrufbar. Ablage auch im Archiv unter `abrechnungen/` |
 
 ---
 
@@ -148,7 +150,7 @@ Gut zu wissen:
 |---|---|
 | Website lädt nicht | Siehe `docs/MONITORING.md`, Abschnitt „Was tun bei einer Warnung?“ |
 | Bot meldet ⚠️ beim Selbsttest | Auf **🔧 Mit Claude beheben** tippen. Claude macht einen Vorschlag. Mit **✅ Freigeben (online stellen)** geht er live, mit **❌ Verwerfen** nicht. Mit **↩️ Rückgängig machen** lässt sich eine freigegebene Änderung zurücknehmen. |
-| Kunde hat keine Rechnung | „rechnung NR“ schreiben |
+| Kunde hat keine Rechnung | Online bezahlt: „rechnung NR“ schreiben. Vor Ort bezahlt: Rechnung im Laden bzw. durch den Fahrer ausstellen |
 | Falsch als bezahlt markiert | „storno NR“ (nur Inhaber) |
 | Kunde will Geld zurück (online bezahlt) | In Stripe erstatten |
 | Gericht ist ausverkauft, wird aber bestellt | „NAME aus“ schreiben, z. B. „sucuk aus“ |
@@ -161,7 +163,7 @@ Gut zu wissen:
 | Wann | Aufgabe |
 |---|---|
 | täglich | Vor-Ort-Bestellungen als bezahlt markieren. „Offen“ im Tagesbericht sollte abends 0 sein. |
-| monatlich | Monatsabrechnung mit der Kasse abgleichen und an den Steuerberater geben |
+| monatlich | Online-Abrechnung **zusammen mit den Kassenaufzeichnungen** an den Steuerberater geben (sie enthält keine Zahlungen vor Ort) |
 | monatlich | In Stripe die Auszahlungen ansehen |
 | jährlich | Domain bei IONOS verlängern (Rechnung kommt per Mail) |
 | bei Bedarf | Preise oder Speisekarte ändern: Preise im Inhaberbereich, neue Gerichte über Claude oder den Entwickler (nur hinten anfügen, siehe `docs/ARCHITEKTUR.md`) |
@@ -171,5 +173,5 @@ Gut zu wissen:
 Diese Punkte stehen in `docs/LEGAL_REVIEW.md` und `docs/ABSCHLUSS.md`:
 - **Allergene und Zusatzstoffe** je Gericht eintragen
 - **Pfand** je Getränk eintragen
-- **Fragen an den Steuerberater**: Steuersätze, Trinkgeld/Aufstockung, Pfand auf der Rechnung, E-Rechnung, Aufbewahrung
+- **Fragen an den Steuerberater**: Steuersätze, Aufschlag auf den Mindestbestellwert, Kasse und Rechnungen bei Zahlung vor Ort, Pfand auf der Rechnung, E-Rechnung, Aufbewahrung
 - **Externe Überwachung** einrichten (`docs/MONITORING.md`)

@@ -379,6 +379,7 @@ input[type=checkbox],input[type=radio]{width:20px;height:20px;accent-color:var(-
         <label><input type="radio" name="paym" value="online" checked><span><b>💳 Online bezahlen</b><small>Apple Pay, Google Pay, Karte und mehr</small></span></label>
         <label><input type="radio" name="paym" value="vorort"><span><b>💶 Bei Abholung bzw. Lieferung bezahlen</b><small>bar oder mit Karte</small></span></label>
       </div>
+      <div class="legal" id="inv-hint" hidden>🧾 Bei Zahlung vor Ort gibt es keine Rechnung per E-Mail. Bitte verlange sie beim Fahrer bzw. im Laden.</div>
       <div class="legal" id="pay-info" hidden></div>
       <button class="btn primary" id="cart-pay" type="button">💳 Zahlungspflichtig bestellen (online bezahlen)</button><button class="btn primary" id="cart-cash" type="button">💶 Zahlungspflichtig bestellen (Bezahlung vor Ort)</button>
     </div>
@@ -1022,8 +1023,8 @@ fetch("/api/config",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(c=>{if(
 function upd(){
 const lief=FULFIL==="Lieferung",R=window.ROUTE;
 box.hidden=!(lief&&CFG.route);$("f-deliv").hidden=!lief||(CFG.route&&!!R);
-if(lief&&CFG.route){box.innerHTML=R?`🛵 Fahrstrecke: <b>${String(R.km).replace(".",",")} km</b> · Liefergebühr: <b>${eur(R.fee)}</b> · Mindestbestellwert: <b>${R.min} €</b>`+(total()<R.min?`<br>⚠️ Dir fehlen noch <b>${eur(R.min-total())}</b> bis zum Mindestbestellwert.<br><button type="button" class="btn ghost" id="tip-btn" style="margin-top:8px;font-size:.85rem;padding:8px 14px">${window.TIPON?"✅ Fehlbetrag wird als Trinkgeld aufgefüllt (zum Ändern antippen)":"💶 Trotzdem bestellen: Fehlbetrag als Trinkgeld auffüllen"}</button>`:""):(box.dataset.state==="busy"?"Berechne Fahrstrecke …":(box.dataset.err||"Bitte gib deine vollständige Lieferadresse an. Die Lieferkosten werden nach der Fahrstrecke berechnet."))}
-rows.innerHTML=lief&&R?`<div class="sum"><span>Liefergebühr</span><span>${eur(R.fee)}</span></div>${tipAmt()>0?`<div class="sum"><span>Trinkgeld (Auffüllung, nicht umsatzsteuerbar)</span><span>${eur(tipAmt())}</span></div>`:""}<div class="sum"><span>Gesamt</span><span>${eur(total()+R.fee+tipAmt())}</span></div>`:"";
+if(lief&&CFG.route){box.innerHTML=R?`🛵 Fahrstrecke: <b>${String(R.km).replace(".",",")} km</b> · Liefergebühr: <b>${eur(R.fee)}</b> · Mindestbestellwert: <b>${R.min} €</b>`+(total()<R.min?`<br>⚠️ Dir fehlen noch <b>${eur(R.min-total())}</b> bis zum Mindestbestellwert.<br><button type="button" class="btn ghost" id="tip-btn" style="margin-top:8px;font-size:.85rem;padding:8px 14px">${window.TIPON?"✅ Fehlbetrag wird als Aufschlag berechnet (zum Ändern antippen)":"💶 Trotzdem bestellen: Fehlbetrag als Aufschlag zahlen"}</button>`:""):(box.dataset.state==="busy"?"Berechne Fahrstrecke …":(box.dataset.err||"Bitte gib deine vollständige Lieferadresse an. Die Lieferkosten werden nach der Fahrstrecke berechnet."))}
+rows.innerHTML=lief&&R?`<div class="sum"><span>Liefergebühr</span><span>${eur(R.fee)}</span></div>${tipAmt()>0?`<div class="sum"><span>Aufschlag Mindestbestellwert</span><span>${eur(tipAmt())}</span></div>`:""}<div class="sum"><span>Gesamt</span><span>${eur(total()+R.fee+tipAmt())}</span></div>`:"";
 }
 async function calc(){
 const a=addr.value.trim();window.ROUTE=null;box.dataset.err="";
@@ -1057,7 +1058,8 @@ fetch("/api/config",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(c=>{PAY
 const grand=()=>Math.round((total()+(FULFIL==="Lieferung"&&window.ROUTE?window.ROUTE.fee:0)+tipAmt()-(window.loyalDisc?loyalDisc():0))*100)/100;
 function updPay(){
 $("c-phone").hidden=$("c-phone-l").hidden=!PAY;box.hidden=!PAY||!CART.length;if(box.hidden)return;
-if(!INV)invOn=false;$("cart-inv").hidden=!INV;$("c-addr-wrap").hidden=!(FULFIL==="Lieferung"||(INV&&invOn));$("c-addr-l").textContent=FULFIL==="Lieferung"?"Lieferadresse *":"Rechnungsadresse *";$("cart-inv").classList.toggle("on",invOn);$("cart-inv").textContent=invOn?"✅ Rechnung kommt per E-Mail (bei Zahlung vor Ort nach dem Bezahlen)":"🧾 Rechnung anfordern";
+if(!INV)invOn=false;$("cart-inv").hidden=!INV;$("c-addr-wrap").hidden=!(FULFIL==="Lieferung"||(INV&&invOn));$("c-addr-l").textContent=FULFIL==="Lieferung"?"Lieferadresse *":"Rechnungsadresse *";$("cart-inv").classList.toggle("on",invOn);$("cart-inv").textContent=invOn?"✅ Rechnung kommt per E-Mail (nur bei Online-Zahlung)":"🧾 Rechnung anfordern";
+$("inv-hint").hidden=!document.querySelector('input[name="paym"][value="vorort"]:checked');
 const st=computeStatus(),ok=st.s==="open"||st.s==="event"||!!$("c-time").value;
 btn.disabled=$("cart-cash").disabled=!ok;
 const h=ok?"":"⏰ Wir haben gerade geschlossen. Du kannst aber vorbestellen: Wähle in Schritt 2 einen Tag und eine Uhrzeit.";info.hidden=!h;
@@ -1073,18 +1075,19 @@ if(!name){msg.textContent="Bitte gib deinen Namen an.";$("c-name").focus();retur
 const phone=$("c-phone").value.trim();if(phone.replace(/\D/g,"").length<8){msg.textContent="Bitte gib deine Handynummer an, damit wir dich bei Rückfragen erreichen.";$("c-phone").focus();return}
 const mail=$("c-mail").value.trim();const okm=s=>/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(s);
 if(!okm(mail)){msg.textContent="Bitte gib deine E-Mail-Adresse an. Dorthin schicken wir deine Bestellbestätigung mit Bestellnummer.";$("c-mail").focus();return}
-if(invOn&&!lief&&!addr){msg.textContent="Bitte gib deine vollständige Rechnungsadresse an (Straße, Hausnummer, PLZ und Ort).";$("c-street").focus();return}
+const inv=invOn&&mode!=="vorort";
+if(inv&&!lief&&!addr){msg.textContent="Bitte gib deine vollständige Rechnungsadresse an (Straße, Hausnummer, PLZ und Ort).";$("c-street").focus();return}
 if(lief){
 if(!addr){msg.textContent="Bitte gib die Lieferadresse an.";$("c-street").focus();return}
 if(!R||R.addr!==addr){msg.textContent="Bitte kurz warten, bis die Fahrstrecke für deine Adresse berechnet ist.";return}
-if(total()<R.min&&!window.TIPON){msg.textContent="Der Mindestbestellwert für deine Lieferadresse beträgt "+R.min+" €. Dir fehlen noch "+eur(R.min-total())+". Du kannst den Fehlbetrag auch als Trinkgeld auffüllen.";return}
+if(total()<R.min&&!window.TIPON){msg.textContent="Der Mindestbestellwert für deine Lieferadresse beträgt "+R.min+" €. Dir fehlen noch "+eur(R.min-total())+". Du kannst den Fehlbetrag auch als Aufschlag zahlen.";return}
 }
 btn.disabled=$("cart-cash").disabled=true;msg.textContent=mode==="vorort"?"Einen Moment, deine Bestellung wird gesendet …":"Einen Moment, du wirst zur sicheren Zahlung weitergeleitet …";
 try{
-const r=await fetch("/api/checkout",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({cart:CART.map(x=>({key:x.key,sel:x.sel,note:x.note,qty:x.qty})),payMode:mode,email:mail,invoice:invOn,tipFill:tipAmt()>0,billAddr:invOn&&!lief?addr:"",addrParts:(lief||invOn)&&window.addrParts?addrParts():null,fulfil:FULFIL,name,phone,addr:lief?addr:"",time:$("c-time").value,date:$("c-date").value,review:$("c-review").checked,note:$("c-note").value.trim(),clientTotal:grand(),token:window.ACCT_TOKEN||""})});
+const r=await fetch("/api/checkout",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({cart:CART.map(x=>({key:x.key,sel:x.sel,note:x.note,qty:x.qty})),payMode:mode,email:mail,invoice:inv,tipFill:tipAmt()>0,billAddr:inv&&!lief?addr:"",addrParts:(lief||inv)&&window.addrParts?addrParts():null,fulfil:FULFIL,name,phone,addr:lief?addr:"",time:$("c-time").value,date:$("c-date").value,review:$("c-review").checked,note:$("c-note").value.trim(),clientTotal:grand(),token:window.ACCT_TOKEN||""})});
 const j=await r.json().catch(()=>({}));
 if(r.ok&&j.url){location.href=j.url;return}
-if(r.ok&&j.ok){CART=[];persist();$("cart").close();$("paid-t").textContent="Danke, deine Bestellung ist eingegangen! 🎉";$("paid-p").innerHTML=(j.no?`Deine Bestellnummer: <b style="font-size:1.5em">${j.no}</b><br>`:"")+"Die Bestätigung kommt per E-Mail an "+esc(mail)+". Bitte bezahle bei Abholung bzw. Lieferung bar oder mit Karte."+(invOn?" Die Rechnung schicken wir dir, sobald du bezahlt hast.":"");if(window.acctRefresh)acctRefresh();if(window.trackOrder)trackOrder(j.id,j.no,j.trk);$("paid-ok").onclick=()=>$("paid").close();$("paid").showModal();msg.textContent="";btn.disabled=$("cart-cash").disabled=false;return}
+if(r.ok&&j.ok){CART=[];persist();$("cart").close();$("paid-t").textContent="Danke, deine Bestellung ist eingegangen! 🎉";$("paid-p").innerHTML=(j.no?`Deine Bestellnummer: <b style="font-size:1.5em">${j.no}</b><br>`:"")+"Die Bestätigung kommt per E-Mail an "+esc(mail)+". Bitte bezahle bei Abholung bzw. Lieferung bar oder mit Karte. Eine Rechnung bekommst du bei Bedarf beim Fahrer bzw. im Laden.";if(window.acctRefresh)acctRefresh();if(window.trackOrder)trackOrder(j.id,j.no,j.trk);$("paid-ok").onclick=()=>$("paid").close();$("paid").showModal();msg.textContent="";btn.disabled=$("cart-cash").disabled=false;return}
 msg.textContent=({closed:"Wir haben gerade geschlossen. Bestellen und Bezahlen ist nur während der Öffnungszeiten möglich.",mismatch:"Die Preise haben sich geändert. Bitte lade die Seite neu und prüfe deine Bestellung.",min:"Der Mindestbestellwert für deine Lieferadresse beträgt "+j.min+" €.",addr:"Die Lieferadresse wurde nicht gefunden. Bitte prüfe sie.",phone:"Bitte gib eine gültige Handynummer an.",email:"Bitte gib eine gültige E-Mail-Adresse an.",billaddr:"Die Rechnungsadresse wurde nicht gefunden. Bitte prüfe Straße, Hausnummer, PLZ und Ort.",time:"Die Wunschzeit liegt außerhalb unserer Öffnungszeiten. Bitte wähle eine andere Zeit.",nodelivery:"🛵 Lieferung ist gerade pausiert. Bitte wähle Abholung oder bestelle für einen anderen Tag vor.",soldout:"Ein Artikel in deinem Warenkorb ist gerade ausverkauft"+(j.item?" („"+j.item+"“)":"")+". Bitte entferne ihn.",limit:"Zu viele Versuche. Bitte warte kurz.",cart:"Der Warenkorb enthält ungültige Angaben. Bitte lade die Seite neu."})[j.error]||"Die Zahlung konnte gerade nicht gestartet werden. Bitte versuche es nochmal oder ruf uns an.";
 }catch(e){msg.textContent="Die Zahlung konnte gerade nicht gestartet werden. Bitte versuche es nochmal oder ruf uns an."}
 btn.disabled=false;updPay();
@@ -1232,7 +1235,7 @@ function show(n,keep){cur=n;S.forEach((s,i)=>{if(s)s.hidden=i!==n});document.que
 function ov(){const t=$("c-time").value,a=$("c-addr").value.trim(),R=window.ROUTE;let x='<div class="r"><span>'+(lief()?"🛵 Lieferung an "+esc(a):"🏃 Abholung · Westparkstraße 102")+'</span><button class="lnk" type="button" data-go2>Ändern</button></div><div class="r"><span>⏰ '+(t?(window.wishLabel?wishLabel():t+" Uhr"):"So schnell wie möglich")+'</span></div><div class="r"><span>👤 '+esc($("c-name").value.trim())+'</span></div>';
 x+='<div class="r" style="margin-top:6px"><span>Summe ('+count()+' Artikel)</span><span>'+eur(total())+'</span></div>';
 if(lief()&&R)x+='<div class="r"><span>Liefergebühr</span><span>'+eur(R.fee)+'</span></div>';
-if(tip()>0)x+='<div class="r"><span>Trinkgeld (Auffüllung)</span><span>'+eur(tip())+'</span></div>';
+if(tip()>0)x+='<div class="r"><span>Aufschlag Mindestbestellwert</span><span>'+eur(tip())+'</span></div>';
 if(window.loyalDisc&&loyalDisc()>0)x+='<div class="r" style="color:var(--gold)"><span>🎁 Treue-Rabatt 10 % (10. Bestellung)</span><span>−'+eur(loyalDisc())+'</span></div>';
 x+='<div class="r t"><span>Gesamt</span><span>'+eur(grandT())+'</span></div>';const o=$("ck-ov");if(o.dataset.h!==x){o.innerHTML=x;o.dataset.h=x}}
 function upd(){if(!D.open)return;const empty=!CART.length;
@@ -1248,8 +1251,8 @@ if(!$("c-phone").hidden&&p.replace(/\D/g,"").length<8)return bad("c-phone","Bitt
 const a=$("c-addr").value.trim(),inv=$("cart-inv").classList.contains("on");
 if(lief()){if(!a)return bad("c-street","Bitte gib die vollständige Lieferadresse an (Straße, Nr., PLZ und Ort).");const R=window.ROUTE;
 if(!R||R.addr!==a)return bad(null,"Einen Moment, die Fahrstrecke für deine Adresse wird noch berechnet. Bitte gleich nochmal tippen.");
-if(total()<R.min&&!window.TIPON)return bad(null,"Der Mindestbestellwert für deine Adresse beträgt "+R.min+" €. Dir fehlen noch "+eur(R.min-total())+". Wähle weitere Gerichte oder fülle den Betrag als Trinkgeld auf (Knopf unter der Adresse).")}
-else if(inv&&!a)return bad("c-street","Für die Rechnung brauchen wir deine vollständige Adresse (Straße, Nr., PLZ und Ort).");
+if(total()<R.min&&!window.TIPON)return bad(null,"Der Mindestbestellwert für deine Adresse beträgt "+R.min+" €. Dir fehlen noch "+eur(R.min-total())+". Wähle weitere Gerichte oder zahle den Fehlbetrag als Aufschlag (Knopf unter der Adresse).")}
+else if(inv&&!a&&pm()==="online")return bad("c-street","Für die Rechnung brauchen wir deine vollständige Adresse (Straße, Nr., PLZ und Ort).");
 return true}
 next.onclick=()=>{msg.textContent="";
 if(cur===1){if(CART.length)show(2);return}

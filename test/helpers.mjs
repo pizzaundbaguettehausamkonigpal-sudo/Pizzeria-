@@ -22,7 +22,7 @@ export const workerSrc = buildSource();
 export const menuJson = fs.readFileSync(root + "public/menu.json", "utf8");
 
 // Alle Funktionen/Konstanten, die Tests direkt aufrufen dürfen
-const NAMES = ["checkWish", "openNow", "eventsList", "priceCart", "soldOutHit", "handleCheckout", "saveOrder", "berlinNow", "berlinDate", "berlinEpoch", "vatSplit", "addLedger", "setOrderNo", "tierFor", "markPaid", "dailyReport", "monthlyReport", "tgProcess", "payGroup", "notifyTelegram", "nextSeq", "handleRefund", "refundsIn", "claimStripeEvent", "runOutbox", "queueOpen", "resendInvoice", "parseEvents", "validateMenu", "archiveInvoice", "stornoAsk", "stornoDo", "archiveInfo", "sendInvoice", "buildInvoicePdf", "refreshEvents", "selfCheck", "routeKm", "applyMenuOverrides", "sanitizeMenuEdit", "loadMenu", "sendMail", "countMail", "mailsToday", "mailsThisMonth", "listOrders", "planReminder", "runReminders"];
+const NAMES = ["checkWish", "openNow", "eventsList", "priceCart", "soldOutHit", "handleCheckout", "saveOrder", "berlinNow", "berlinDate", "berlinEpoch", "vatSplit", "addLedger", "setOrderNo", "tierFor", "markPaid", "dailyReport", "monthlyReport", "stripeMonth", "tgProcess", "payGroup", "notifyTelegram", "nextSeq", "handleRefund", "refundsIn", "claimStripeEvent", "runOutbox", "queueOpen", "resendInvoice", "parseEvents", "validateMenu", "archiveInvoice", "stornoAsk", "stornoDo", "archiveInfo", "sendInvoice", "buildInvoicePdf", "refreshEvents", "selfCheck", "routeKm", "applyMenuOverrides", "sanitizeMenuEdit", "loadMenu", "sendMail", "countMail", "mailsToday", "mailsThisMonth", "listOrders", "planReminder", "runReminders"];
 
 /** Feste Uhrzeit: iso = Zeitpunkt mit Zeitzone, z. B. "2026-12-07T10:00:00+01:00" */
 export function fakeDate(iso) {

@@ -5,7 +5,7 @@ import { db } from "./datenbank.js";
 import { wishStr } from "./oeffnung.js";
 import { getOps } from "./laden.js";
 import { notifyTelegram, tgAll } from "./telegram.js";
-import { INV_COPY_TO, b64, sendInvoice } from "./rechnung.js";
+import { INV_COPY_TO, b64, hasInvoice, sendInvoice } from "./rechnung.js";
 
 // ---------- Versand-Warteschlange (Outbox in D1) ----------
 // Telegram-Meldung an den Laden, Bestellbestätigung und Rechnung werden sofort versucht. Klappt das nicht
@@ -20,7 +20,7 @@ export function deliveryDone(env, kind, rec) {
   if (!rec) return true;
   if (kind === "tg") return !!rec.tgDone || !env.TELEGRAM_BOT_TOKEN;
   if (kind === "confirm") return !!rec.confMail || !rec.email || !env.RESEND_API_KEY;
-  if (kind === "invoice") return !(rec.paid || rec.cashPaid) || rec.pay === "wa" || ((!env.RESEND_API_KEY || (!!rec.invBiz && (!rec.invEmail || !!rec.invCust))) && (!env.ARCHIVE || !!rec.invArch));
+  if (kind === "invoice") return !hasInvoice(rec) || ((!env.RESEND_API_KEY || (!!rec.invBiz && (!rec.invEmail || !!rec.invCust))) && (!env.ARCHIVE || !!rec.invArch));
   return true;
 }
 
@@ -144,13 +144,13 @@ export async function sendConfirm(env, rec) {
       subj = " · Lieferung gegen " + hm + " Uhr";
     } else when = hasWish ? "Abholung zu deiner Wunschzeit: " + wishT + "." : (ops.wait ? "Abholung: Deine Bestellung ist in ca. " + ops.wait + " Minuten fertig. Wir schicken dir eine E-Mail, sobald sie bereitliegt." : "Abholung: Wir bereiten deine Bestellung sofort zu. Wir schicken dir eine E-Mail, sobald sie bereitliegt.");
     const pay = wa ? null : rec.paid ? "Bezahlt: online (" + eu(totalN) + ")." : "Bitte bezahle " + eu(totalN) + " bei " + (lief ? "der Lieferung" : "der Abholung") + " bar oder mit Karte.";
-    const inv = wa || !rec.invEmail ? null : rec.paid ? "Deine Rechnung bekommst du in einer eigenen E-Mail." : "Deine Rechnung schicken wir dir per E-Mail, sobald du bezahlt hast.";
+    const inv = wa ? null : rec.paid ? (rec.invEmail ? "Deine Rechnung bekommst du in einer eigenen E-Mail." : null) : "Wenn du eine Rechnung brauchst, verlange sie bitte " + (lief ? "beim Fahrer." : "bei uns im Laden.");
     const body = [
       "Hallo " + rec.name + ",", "",
       (wa ? "vielen Dank für deine Anfrage." : "vielen Dank für deine Bestellung!") + " Deine Bestellnummer: " + rec.no, "",
       ...(rec.lines || []),
       rec.fee ? "Liefergebühr – " + eu(rec.fee) : null,
-      rec.tip ? "Trinkgeld (Aufrundung auf den Mindestbestellwert) – " + eu(rec.tip) : null,
+      rec.tip ? "Aufschlag auf den Mindestbestellwert – " + eu(rec.tip) : null,
       "Gesamt: " + eu(totalN), "",
       lief ? "Lieferadresse: " + rec.addr : "Abholung bei uns: Westparkstraße 102, 47803 Krefeld",
       when, pay, inv,

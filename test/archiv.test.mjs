@@ -27,11 +27,20 @@ function world(env = {}) {
   return W;
 }
 const NOW = "2026-12-07T12:00:00+01:00";
+const online = () => order({ paid: true, pay: "stripe", paidAt: T_ORDER, amount: 2000 });
+const bill = async (w, W) => { await w.fns.sendInvoice(w.env, W.order()); await w.fns.queueOpen(w.env, order().id, ["invoice"]); };
+// früher (vor der Umstellung) ausgestellte Rechnung für eine Barzahlung
+async function alt(w, W) {
+  W.store.m.set("o:" + order().id, JSON.stringify(order({ cashPaid: true, payMethod: "bar", paidAt: T_ORDER, invNo: "O-1001", invDate: T_ORDER })));
+  await w.fns.sendInvoice(w.env, W.order());
+  await w.fns.addLedger(w.env, W.order());
+}
+const worldOnline = (env) => { const W = world(env); W.store.m.set("o:" + order().id, JSON.stringify(online())); return W; };
 
-test("Bezahlt markiert: Rechnung liegt als PDF + Datenblatt im Archiv (Monatsordner)", async () => {
-  const W = world();
+test("Online bezahlt: Rechnung liegt als PDF + Datenblatt im Archiv (Monatsordner)", async () => {
+  const W = worldOnline();
   const w = W.at(NOW);
-  await w.fns.markPaid(w.env, "12", OWNER, "bar");
+  await w.fns.sendInvoice(w.env, W.order());
   const o = W.order();
   assert.equal(o.invNo, "O-1001");
   assert.equal(o.invArch, "rechnungen/2026/12/O-1001.pdf");
@@ -39,7 +48,7 @@ test("Bezahlt markiert: Rechnung liegt als PDF + Datenblatt im Archiv (Monatsord
   assert.match(W.text("rechnungen/2026/12/O-1001.pdf"), /^%PDF/);
   const data = JSON.parse(W.text("rechnungen/2026/12/O-1001.json"));
   assert.equal(data.nummer, "O-1001");
-  assert.equal(data.bestellung.payMethod, "bar");
+  assert.equal(data.bestellung.paid, true);
   assert.equal(W.R2.m.get("rechnungen/2026/12/O-1001.pdf").customMetadata.bestellung, "12");
   assert.equal(W.mails.length, 1, "Geschäftsmail wie bisher");
 });
@@ -54,10 +63,10 @@ test("Archiv überschreibt nie eine vorhandene Datei", async () => {
 });
 
 test("R2 kurz gestört: Mail geht raus, Archiv wird über die Warteschlange nachgeholt (gleiche Nummer)", async () => {
-  const W = world();
+  const W = worldOnline();
   W.R2.opts.failPut = () => true;
   let w = W.at(NOW);
-  await w.fns.markPaid(w.env, "12", OWNER, "karte");
+  await bill(w, W);
   assert.equal(W.order().invBiz, true);
   assert.ok(!W.order().invArch);
   assert.equal(W.DB.sql.prepare("SELECT kind, status FROM outbox").get().kind, "invoice");
@@ -72,9 +81,9 @@ test("R2 kurz gestört: Mail geht raus, Archiv wird über die Warteschlange nach
 });
 
 test("Ohne Mailversand wird trotzdem archiviert", async () => {
-  const W = world({ RESEND_API_KEY: "" });
+  const W = worldOnline({ RESEND_API_KEY: "" });
   const w = W.at(NOW);
-  await w.fns.markPaid(w.env, "12", OWNER, "bar");
+  await w.fns.sendInvoice(w.env, W.order());
   assert.equal(W.order().invArch, "rechnungen/2026/12/O-1001.pdf");
   assert.equal(W.mails.length, 0);
 });
@@ -82,7 +91,7 @@ test("Ohne Mailversand wird trotzdem archiviert", async () => {
 test("Storno: nur Inhaber, mit Rückfrage; erzeugt Stornorechnung S-1, Archiv, Gegenbuchung", async () => {
   const W = world();
   let w = W.at(NOW);
-  await w.fns.markPaid(w.env, "12", OWNER, "bar");
+  await alt(w, W);
   // Mitarbeiter darf nicht
   await w.fns.tgProcess(w.env, [OWNER, STAFF], [{ update_id: 1, message: { chat: { id: STAFF }, text: "storno 12", date: 1 } }]);
   assert.ok(!W.tg.at(-1).reply_markup, "keine Storno-Knöpfe für Mitarbeiter");
@@ -119,18 +128,6 @@ test("Storno: nur Inhaber, mit Rückfrage; erzeugt Stornorechnung S-1, Archiv, G
   assert.equal(W.keys("rechnungen/").filter((k) => /S-\d+\.pdf$/.test(k)).length, 1);
 });
 
-test("Monatsbericht: Storno hebt den Umsatz auf, zählt aber nicht als Bestellung", async () => {
-  const W = world();
-  let w = W.at(NOW);
-  await w.fns.markPaid(w.env, "12", OWNER, "bar");
-  await w.fns.stornoDo(w.env, OWNER, "12");
-  w = W.at("2027-01-01T08:00:00+01:00");
-  W.mails.length = 0;
-  await w.fns.monthlyReport(w.env, "2026-12");
-  const txt = W.mails[0].text;
-  assert.match(txt, /GESAMT: 1 Bestellungen, Umsatz brutto 0,00 €/);
-});
-
 test("Online bezahlte Bestellung: kein Storno im Bot, Hinweis auf Stripe", async () => {
   const W = world();
   W.store.m.set("o:" + order().id, JSON.stringify(order({ paid: true, pay: "stripe", invNo: "O-7", paidAt: T_ORDER })));
@@ -140,9 +137,9 @@ test("Online bezahlte Bestellung: kein Storno im Bot, Hinweis auf Stripe", async
 });
 
 test("Bot „archiv“ zeigt den Stand", async () => {
-  const W = world();
+  const W = worldOnline();
   const w = W.at(NOW);
-  await w.fns.markPaid(w.env, "12", OWNER, "bar");
+  await w.fns.sendInvoice(w.env, W.order());
   assert.match(await w.fns.archiveInfo(w.env), /2026-12: 1 Belege/);
   const w2 = loadWorker({ now: NOW, env: {} });
   assert.match(await w2.fns.archiveInfo(w2.env), /nicht verbunden/);

@@ -9,7 +9,8 @@
 // Die Funktionen liegen nach Themen in src/lib/*.js – Übersicht in docs/ARCHITEKTUR.md.
 import { refreshRating } from "./lib/google.js";
 import { runOutbox } from "./lib/versand.js";
-import { computePopular, dailyReport, monthlyReport, reviewMails } from "./lib/berichte.js";
+import { computePopular, dailyReport, reviewMails } from "./lib/berichte.js";
+import { monthlyReport } from "./lib/abrechnung.js";
 import { cleanupAccounts } from "./lib/konten.js";
 import { handleApi } from "./lib/api.js";
 import { refreshEvents } from "./lib/termine.js";

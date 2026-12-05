@@ -89,13 +89,20 @@ test("Doppelter Eintrag wird verhindert, abgeschlossener Auftrag kann neu geöff
   assert.equal(W.jobs().length, 1);
 });
 
-test("Rechnung bei „bar bezahlt“ mit gestörter Mail: Hinweis im Bot, später gleiche Rechnungsnummer zugestellt", async () => {
-  const W = world();
+// online bezahlte Bestellung herstellen (aus einer eingegangenen Bestellung)
+async function bezahlt(W) {
   const { id, no } = await vorOrt(W);
+  W.kv.set("o:" + id, JSON.stringify({ ...W.order(id), paid: true, pay: "stripe", paidAt: new Date(T0).getTime() }));
+  return { id, no };
+}
+
+test("Online-Rechnung bei gestörter Mail: später gleiche Rechnungsnummer zugestellt", async () => {
+  const W = world();
+  const { id } = await bezahlt(W);
   W.down.mail = true;
   const w = W.at("2026-12-07T10:20:00+01:00");
-  await w.fns.markPaid(w.env, no, CHAT, "bar");
-  assert.match(W.tgTexts().at(-1), /wird automatisch wiederholt/);
+  await w.fns.sendInvoice(w.env, W.order(id));
+  await w.fns.queueOpen(w.env, id, ["invoice"]);
   const invNo = W.order(id).invNo;
   assert.ok(invNo, "Rechnungsnummer vergeben");
   assert.ok(!W.order(id).invBiz);
@@ -110,26 +117,26 @@ test("Rechnung bei „bar bezahlt“ mit gestörter Mail: Hinweis im Bot, späte
 
 test("Bot: „rechnung 12“ schickt die Rechnung erneut, gleiche Nummer", async () => {
   const W = world();
-  const { id, no } = await vorOrt(W);
+  const { id, no } = await bezahlt(W);
   const w = W.at("2026-12-07T10:20:00+01:00");
-  await w.fns.markPaid(w.env, no, CHAT, "karte");
+  await w.fns.sendInvoice(w.env, W.order(id));
   const invNo = W.order(id).invNo, before = W.mails().length;
   const w2 = W.at("2026-12-07T11:00:00+01:00");
   await w2.fns.tgProcess(w2.env, [CHAT], [{ update_id: 1, message: { chat: { id: CHAT }, text: "rechnung " + no, date: 1 } }]);
-  assert.equal(W.mails().length, before + 1, "eine Mail an die Geschäftsmail (Kunde hat keine Rechnung angefordert)");
+  assert.equal(W.mails().length, before + 1);
   assert.equal(W.order(id).invNo, invNo);
-  assert.match(W.tgTexts().at(-1), new RegExp("Rechnung " + invNo + " zu Nr. " + no + " wurde erneut verschickt"));
+  assert.match(W.tgTexts().at(-1), new RegExp("Rechnung " + invNo + " zu Nr. " + no + " wurde erneut verschickt\\.$"));
   await w2.fns.tgProcess(w2.env, [CHAT], [{ update_id: 2, message: { chat: { id: CHAT }, text: no + " rechnung", date: 1 } }]);
   assert.equal(W.mails().length, before + 2);
 });
 
-test("Bot: „rechnung“ für unbezahlte Bestellung erklärt, was zu tun ist", async () => {
+test("Bot: „rechnung“ für eine Zahlung vor Ort erklärt, dass es keine gibt", async () => {
   const W = world();
   const { no } = await vorOrt(W);
   const w = W.at(T0);
   const n = W.mails().length;
   await w.fns.tgProcess(w.env, [CHAT], [{ update_id: 1, message: { chat: { id: CHAT }, text: "rechnung " + no, date: 1 } }]);
-  assert.match(W.tgTexts().at(-1), /noch nicht bezahlt/);
+  assert.match(W.tgTexts().at(-1), /keine Rechnung vom System/);
   assert.equal(W.mails().length, n);
 });
 

@@ -4,7 +4,7 @@ import { getJSON, setJSON, ymOf } from "./basis.js";
 import { invRate } from "./rechnung.js";
 
 // ---------- Umsatz-Buch (pro Bestellung) und Monatsabrechnung per E-Mail ----------
-export const TIP_TAXFREE = true; // Trinkgeld aus der Aufrundung ohne MwSt. (Vorgabe Inhaber, vom Steuerberater prüfen lassen)
+// Der Aufschlag auf den Mindestbestellwert (Feld „tip“) ist Teil des Entgelts und wird wie die Liefergebühr anteilig versteuert.
 
 export function vatSplit(e) {
   const g = { 7: 0, 19: 0 };
@@ -13,11 +13,10 @@ export function vatSplit(e) {
   const feeC = Math.round((e.fee || 0) * 100), tipC = Math.round((e.tip || 0) * 100);
   const f7 = Math.round((feeC * b7) / all);
   g[7] += f7; g[19] += feeC - f7;
-  let tip = 0;
-  if (TIP_TAXFREE) tip = tipC;
-  else { const t7 = Math.round((tipC * b7) / all); g[7] += t7; g[19] += tipC - t7; }
+  const t7 = Math.round((tipC * b7) / all);
+  g[7] += t7; g[19] += tipC - t7;
   const n7 = Math.round(g[7] / 1.07), n19 = Math.round(g[19] / 1.19);
-  return { g7: g[7], n7, v7: g[7] - n7, g19: g[19], n19, v19: g[19] - n19, tip, fee: feeC, total: g[7] + g[19] + tip };
+  return { g7: g[7], n7, v7: g[7] - n7, g19: g[19], n19, v19: g[19] - n19, tip: tipC, fee: feeC, total: g[7] + g[19] };
 }
 
 // Umsatz wird erst gebucht, wenn wirklich bezahlt ist (online per Stripe oder vor Ort als bezahlt markiert),

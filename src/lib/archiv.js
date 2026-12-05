@@ -26,7 +26,8 @@ export async function archiveInvoice(env, rec, pdf, no, date, extra) {
   }
 }
 
-// Storno (nur Inhaber, nur Vor-Ort-Zahlungen): „storno 12“ -> Rückfrage mit Knopf -> Stornorechnung S-… mit negativen Beträgen,
+// Storno (nur Inhaber, nur Vor-Ort-Zahlungen): „storno 12“ -> Rückfrage mit Knopf. Ohne Rechnung vom System wird nur der Umsatz zurückgebucht.
+// Bei früher ausgestellten Rechnungen: Stornorechnung S-… mit negativen Beträgen,
 // Ablage im Archiv, Mail an Geschäftsmail (und Kunde, falls Rechnung angefordert), Gegenbuchung im Umsatzbuch.
 // Online-Zahlungen werden in Stripe erstattet (Erstattung wird dort erfasst, siehe Paket 4); die Rechnungskorrektur dafür klärt der Steuerberater.
 export async function stornoAsk(env, chat, no) {
@@ -34,19 +35,29 @@ export async function stornoAsk(env, chat, no) {
   const id = await env.DATA.get("on:" + no), rec = id && (await getJSON(env.DATA, "o:" + id));
   if (!rec) return say("❓ Bestellung Nr. " + no + " wurde nicht gefunden.");
   if (rec.paid) return say("ℹ️ Nr. " + no + " wurde online bezahlt. Bitte in Stripe erstatten (die Erstattung wird automatisch erfasst). Eine Stornorechnung dafür bitte mit dem Steuerberater abstimmen.");
-  if (!rec.cashPaid || !rec.invNo) return say("ℹ️ Nr. " + no + " hat noch keine Rechnung (nicht als bezahlt markiert). Ein Storno ist nicht nötig.");
-  if (rec.storno) return say("ℹ️ Rechnung " + rec.invNo + " ist schon storniert (Stornorechnung " + rec.storno.no + ").");
-  return say("Rechnung " + rec.invNo + " zu Nr. " + no + " (" + rec.name + ", " + eurC(orderCents(rec)) + ") wirklich stornieren?\nEs wird eine Stornorechnung mit eigener Nummer erstellt und der Umsatz zurückgebucht. Das lässt sich nicht rückgängig machen.", { inline_keyboard: [[{ text: "↩️ Ja, stornieren", callback_data: "sto:ok:" + no }, { text: "Abbrechen", callback_data: "sto:no:" + no }]] });
+  if (!rec.cashPaid) return say("ℹ️ Nr. " + no + " ist nicht als bezahlt markiert. Ein Storno ist nicht nötig.");
+  if (rec.storno) return say(stornoDone(no, rec));
+  if (!rec.invNo) return say("Zahlung zu Nr. " + no + " (" + rec.name + ", " + eurC(orderCents(rec)) + ") wirklich zurücknehmen?\nEine Rechnung vom System gibt es dazu nicht. Nur der Umsatz wird zurückgebucht. Das lässt sich nicht rückgängig machen.", stornoKeys(no));
+  return say("Rechnung " + rec.invNo + " zu Nr. " + no + " (" + rec.name + ", " + eurC(orderCents(rec)) + ") wirklich stornieren?\nEs wird eine Stornorechnung mit eigener Nummer erstellt und der Umsatz zurückgebucht. Das lässt sich nicht rückgängig machen.", stornoKeys(no));
 }
+const stornoKeys = (no) => ({ inline_keyboard: [[{ text: "↩️ Ja, stornieren", callback_data: "sto:ok:" + no }, { text: "Abbrechen", callback_data: "sto:no:" + no }]] });
+const stornoDone = (no, rec) => (rec.invNo ? "ℹ️ Rechnung " + rec.invNo + " ist schon storniert (Stornorechnung " + rec.storno.no + ")." : "ℹ️ Die Zahlung zu Nr. " + no + " ist schon zurückgenommen.");
 
 export async function stornoDo(env, chat, no) {
   const kv = env.DATA, say = (t) => tgApi(env, "sendMessage", { chat_id: chat, text: t });
   const id = await kv.get("on:" + no), rec = id && (await getJSON(kv, "o:" + id));
-  if (!rec || rec.paid || !rec.cashPaid || !rec.invNo) return say("ℹ️ Nr. " + no + " kann nicht storniert werden.");
-  if (rec.storno) return say("ℹ️ Rechnung " + rec.invNo + " ist schon storniert (" + rec.storno.no + ").");
+  if (!rec || rec.paid || !rec.cashPaid) return say("ℹ️ Nr. " + no + " kann nicht storniert werden.");
+  if (rec.storno) return say(stornoDone(no, rec));
   // gegen Doppelklick: Sperre für diese Bestellung
   if (await kv.get("stolk:" + id)) return;
   await kv.put("stolk:" + id, "1", { expirationTtl: 120 });
+  // ohne Rechnung vom System: kein Beleg, nur Gegenbuchung im Umsatzbuch
+  if (!rec.invNo) {
+    rec.storno = { t: Date.now() };
+    await setJSON(kv, "o:" + rec.id, rec, { expirationTtl: ORDER_TTL_S });
+    await addStornoLedger(env, rec, "", rec.storno.t);
+    return say("↩️ Die Zahlung zu Nr. " + no + " ist zurückgenommen. Der Umsatz ist zurückgebucht. Bitte auch die Kasse prüfen.");
+  }
   const t = Date.now(), sNo = "S-" + (await nextSeq(env, "stornoseq", 0));
   rec.storno = { no: sNo, t, of: rec.invNo };
   await setJSON(kv, "o:" + rec.id, rec, { expirationTtl: ORDER_TTL_S });
@@ -69,7 +80,7 @@ export async function addStornoLedger(env, rec, sNo, t) {
   const key = (await kv.get("ledi:" + rec.id)) || "led:" + ymOf(rec.t) + ":" + rec.id;
   const e = await getJSON(kv, key);
   if (!e || (await kv.get("ledi:" + rec.id + ":storno"))) return;
-  const rev = { ...e, id: rec.id + ":storno", invNo: sNo, storno: e.invNo || rec.invNo, t, items: (e.items || []).map((x) => ({ ...x, qty: -x.qty })), fee: -(e.fee || 0), tip: -(e.tip || 0) };
+  const rev = { ...e, id: rec.id + ":storno", invNo: sNo, storno: e.invNo || rec.invNo || "ohne Rechnung", t, items: (e.items || []).map((x) => ({ ...x, qty: -x.qty })), fee: -(e.fee || 0), tip: -(e.tip || 0) };
   const k = "led:" + ymOf(t) + ":" + rec.id + ":storno";
   await setJSON(kv, k, rev, { expirationTtl: 400 * 86400 });
   await kv.put("ledi:" + rec.id + ":storno", k, { expirationTtl: 400 * 86400 });

@@ -220,15 +220,18 @@ Weicht ein Artikel davon ab, bitte hier eintragen (Wert 7 oder 19). Ein eingetra
 | Sind alle Getränke mit 19 % richtig? Gibt es Ausnahmen (z. B. Milchmischgetränke)? |  |
 | Ist die anteilige Aufteilung der Liefergebühr auf 7 %/19 % so in Ordnung? |  |
 
-## 4. Trinkgeld und Aufstockung auf den Mindestbestellwert
+## 4. Aufschlag auf den Mindestbestellwert, Zahlung vor Ort, Monatsabrechnung
 
-Liegt eine Lieferung unter dem Mindestbestellwert, kann der Kunde den fehlenden Betrag als „Trinkgeld“ auffüllen. Dieser Betrag wird derzeit als **nicht umsatzsteuerbar** behandelt (`TIP_TAXFREE = true` in `src/worker.js`). So steht es auch auf Rechnung und Monatsbericht.
+Liegt eine Lieferung unter dem Mindestbestellwert, kann der Kunde den fehlenden Betrag als Aufschlag zahlen. Seit dem 05.12.2026 behandelt das System diesen Betrag als **Teil des Entgelts** und teilt ihn wie die Liefergebühr anteilig auf 7 % und 19 % auf. Vorher wurde er als nicht umsatzsteuerbares Trinkgeld ausgewiesen; bereits archivierte Rechnungen bleiben unverändert.
+
+Rechnungen und Archiv entstehen nur noch bei Online-Zahlung. Zahlungen vor Ort (bar oder Karte) stehen im Umsatzbuch und Tagesbericht, aber nicht in der Monatsabrechnung.
 
 | Frage | Antwort Steuerberater |
 |---|---|
-| Ist die Aufstockung auf den Mindestbestellwert wirklich Trinkgeld (nicht umsatzsteuerbar) oder Teil des Entgelts (dann 7 %/19 %)? |  |
-
-Wenn sie umsatzsteuerpflichtig ist: Bescheid geben. Die Umstellung ist eine Zeile (`TIP_TAXFREE = false`) und wird mit Tests abgesichert.
+| Ist die Versteuerung des Aufschlags (anteilig 7 %/19 %) richtig? Muss für die Zeit davor etwas korrigiert werden? |  |
+| Reicht für Zahlungen vor Ort die Kasse im Laden, und wie stellen Fahrer Rechnungen aus? |  |
+| Passt die Monatsabrechnung der Online-Einnahmen (Erstattungen im Monat der Erstattung, Stripe-Gebühren)? Was ist zu den Stripe-Gebühren noch zu beachten? |  |
+| Wie wird bei einer Erstattung einer online bezahlten Bestellung die Rechnung korrigiert? |  |
 
 ## 5. Impressum und Datenschutz
 
@@ -247,7 +250,7 @@ Bitte von einer Fachperson prüfen lassen. Technische Fakten aus dem Code als Gr
   - Bestellungen/Anfragen: 30 Tage,
   - Umsatzbuch und Erstattungen: 400 Tage,
   - Kundenkonten: Löschung nach 2 Jahren ohne Nutzung.
-  - Rechnungen gehen als PDF an die Geschäftsmail und liegen **zusätzlich im Rechnungsarchiv** (Cloudflare R2, Bucket `pizzeria-rechnungen`, Speicherort EU): `rechnungen/JJJJ/MM/O-….pdf` plus Datenblatt `.json`. Das System überschreibt oder löscht dort nie etwas. Korrekturen laufen nur über Stornorechnungen (S-…).
+  - Rechnungen (nur bei Online-Zahlung) gehen als PDF an die Geschäftsmail und liegen **zusätzlich im Rechnungsarchiv** (Cloudflare R2, Bucket `pizzeria-rechnungen`, Speicherort EU): `rechnungen/JJJJ/MM/O-….pdf` plus Datenblatt `.json`. Das System überschreibt oder löscht dort nie etwas. Korrekturen laufen nur über Stornorechnungen (S-…).
   - **Zu klären:** Aufbewahrungsfrist (in der Regel 8 Jahre für Buchungsbelege, 10 Jahre für Bücher/Aufzeichnungen) und ob R2 als Archiv im Sinne der GoBD reicht (z. B. Verfahrensdokumentation). Optional kann in Cloudflare unter R2 → pizzeria-rechnungen → Settings eine **Bucket-Sperre** (Bucket lock) eingerichtet werden. Dann kann auch niemand mit Zugang zum Konto die Dateien vor Ablauf der Frist löschen. Bitte erst nach Rücksprache mit dem Steuerberater einrichten, weil sie sich nicht einfach zurücknehmen lässt.
 - **Impressum nach DDG** (früher TMG): vollständig? Vertretungsberechtigte Person, Anschrift, Kontakt, USt-IdNr. bzw. Steuernummer falls vorhanden.
 

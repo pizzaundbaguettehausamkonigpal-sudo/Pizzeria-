@@ -37,7 +37,8 @@ Cloudflare baut aus `src/worker.js` und allen importierten Dateien automatisch e
 | `rechnung.js` | Rechnungs-PDF, Steuersätze, Rechnungsversand |
 | `archiv.js` | Rechnungsarchiv (R2) und Storno |
 | `umsatz.js` | Umsatzbuch (nur bezahlte Bestellungen), Steueraufteilung |
-| `berichte.js` | Beliebte Gerichte, Tagesbericht, Bewertungs-Mails, Monatsabrechnung |
+| `abrechnung.js` | Monatsabrechnung der online bezahlten Bestellungen (PDF, CSV, Stripe-Abgleich) |
+| `berichte.js` | Beliebte Gerichte, Tagesbericht, Bewertungs-Mails |
 | `laden.js` | Steuerung im Laden: Wartezeit, Lieferung pausieren, Ausverkauft, Status-Knöpfe |
 | `telegram.js` | Telegram-Bot: Nachrichten, Hauptmenü, Befehle, Webhook, bezahlt/Rechnung |
 | `claude.js` | Claude-Fehlerbehebung und Fragen per Telegram |
@@ -67,6 +68,6 @@ Cloudflare baut aus `src/worker.js` und allen importierten Dateien automatisch e
 |---|---|---|
 | KV `DATA` | Bestellungen `o:…`, Umsatzbuch `led:…`, Status, Preise, Termine, Sitzungen | Bestellungen 30 Tage, Umsatzbuch 400 Tage |
 | D1 `pizzeria-kunden` | Kundenkonten, Zähler, Stripe-Ereignisse, Versand-Warteschlange | Konten: Löschung nach 2 Jahren ohne Nutzung |
-| R2 `pizzeria-rechnungen` (EU) | Rechnungen und Stornorechnungen (PDF + JSON) | dauerhaft, nie überschrieben |
+| R2 `pizzeria-rechnungen` (EU) | Rechnungen (nur Online-Zahlung) und Stornorechnungen (PDF + JSON), Monatsabrechnungen unter `abrechnungen/` | dauerhaft, nie überschrieben |
 
 Alle drei liegen im selben Cloudflare-Konto wie der Worker „pizzeria“ (das Website-Konto, nicht das separate Geschäftskonto von Cloudflare).
