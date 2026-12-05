@@ -18,6 +18,7 @@ const ZUTAT_FORMEN = [
   [/^(frische )?tomaten?$/, /(?<!\p{L})tomate/u],
   [/^zwiebeln?$/, /(?<!\p{L})zwiebel/u],
   [/^champignons?$/, /(?<!\p{L})champignon/u],
+  [/^(chicken|hähnchen(fleisch|brust)?)$/, /(?<!\p{L})(chicken|hähnchen)/u],
 ];
 function zutatMuster(menu, term) {
   const form = ZUTAT_FORMEN.find(([t]) => t.test(term));
