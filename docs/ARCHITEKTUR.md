@@ -25,6 +25,7 @@ Cloudflare baut aus `src/worker.js` und allen importierten Dateien automatisch e
 | `app.js` | Schnittstelle für die A-Intdesign App (`/api/app/…`, nur Inhaber): Laden, Bestellstatus, bezahlt, Rechnung, Storno, Archiv, Prüfung, Zugänge – gleiche Funktionen wie der Bot |
 | `anmeldung.js` | Anmeldung Inhaber-/Mitarbeiterbereich (Sitzung, Sperre) |
 | `oeffnung.js` | Öffnungszeiten, Wunschzeit/Vorbestellung |
+| `erinnerung.js` | Telegram-Erinnerungen vor Lieferungen und Abholungen mit Wunschzeit (D1 `reminders`, zweiter Bot `REMIND_BOT_TOKEN`) |
 | `speisekarte.js` | Speisekarte: Prüfung (`validateMenu`) und Preisberechnung (`priceCart`) |
 | `karte.js` | Speisekarten-Editor der Inhaberin: Änderungen (KV `menuov`) über `menu.json` legen (`loadMenu`), prüfen, speichern |
 | `bestellung.js` | Checkout (Stripe/vor Ort), WhatsApp-Anfragen, Bestellliste |

@@ -10,6 +10,7 @@ import { acctFromToken, loyalCount, saveAcctFromOrder } from "./konten.js";
 import { priceCart } from "./speisekarte.js";
 import { notifyTelegram } from "./telegram.js";
 import { loadMenu } from "./karte.js";
+import { planReminder } from "./erinnerung.js";
 
 export const addrPartsOf = (b) => { const a = b && b.addrParts && typeof b.addrParts === "object" ? b.addrParts : {}; return { street: str(a.street, 100), hnr: str(a.hnr, 12), plz: str(a.plz, 5), city: str(a.city, 60) }; };
 
@@ -219,6 +220,7 @@ export async function handleCheckout(b, req, env) {
     if ((await notifyTelegram(env, rec)) === "ok") { rec.tgDone = true; await setJSON(kv, `o:${id}`, rec, { expirationTtl: ORDER_TTL_S }); }
     await sendConfirm(env, rec);
     await queueOpen(env, id, ["tg", "confirm"]);
+    await planReminder(env, rec);
     await saveAcctFromOrder(env, b.token, acctData, rec);
     return json({ ok: true, no: rec.no, id, trk });
   }
