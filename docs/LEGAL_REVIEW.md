@@ -87,7 +87,7 @@ Quelle: eure Rezepturen und die Angaben der Lieferanten (Zutatenlisten auf Verpa
 | `baguette\|7` | Chicken |  |  |
 | `baguette\|8` | Nuggets |  |  |
 | `baguette\|9` | König (3 Zutaten nach Wahl inklusive (Überbacken zählt als Zutat)) |  |  |
-| `baguette\|10` | Veggie |  |  |
+| `baguette\|10` | Veggie (Gebratene Champignons und Zwiebeln, Paprika, Tomaten, Mais) |  |  |
 
 ### Pommes & Nuggets
 

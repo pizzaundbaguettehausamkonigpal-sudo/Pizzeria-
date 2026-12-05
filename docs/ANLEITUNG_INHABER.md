@@ -12,7 +12,7 @@ Diese Anleitung ist für den Ladenalltag. Technik muss man dafür nicht verstehe
 |---|---|
 | Eine **neue Bestellung** kommt | Telegram meldet sie. Tippt auf **✅ Angenommen**, dann **🍕 Fertig** bzw. **🛵 Unterwegs**. Der Kunde bekommt dazu eine E-Mail. |
 | Ein Kunde **zahlt vor Ort** | Unter der Bestellung auf **💶 Bar bezahlt** oder **💳 Karte bezahlt** tippen. Erst dann zählt sie zum Umsatz. Eine Rechnung erstellt das System dafür **nicht**: Betrag in die Kasse eintragen. |
-| Etwas ist **ausverkauft** | Im Telegram-Menü **🥫 Ausverkauft / wieder da** tippen oder z. B. „sucuk aus“ schreiben. Ist eine Zutat aus, ist auch jedes Gericht gesperrt, in dessen Name oder Zutatenliste sie steht. Gerichte ohne Zutatenliste (z. B. Baguette „Veggie“) einzeln sperren. |
+| Etwas ist **ausverkauft** | Im Telegram-Menü **🥫 Ausverkauft / wieder da** tippen oder z. B. „sucuk aus“ schreiben. Ist eine Zutat aus, ist auch jedes Gericht gesperrt, in dessen Name oder Zutatenliste sie steht. „Chicken“ und „Hähnchen“ gelten als dasselbe. Gerichte ohne Zutatenliste einzeln sperren. |
 | Es ist **viel los** | **⏱ Wartezeit** im Menü, z. B. 45 Minuten. Das gilt für die Zeit, die den Kunden genannt wird. |
 | **Keine Lieferungen** möglich | Menü **🏪 Laden & Lieferung** → **🛵 Lieferung PAUSIEREN**. Kunden können dann nur noch abholen. |
 | Laden **früher zu** oder **länger auf** | Auf der Website unten **Inhaber** → PIN → Laden „geschlossen“ / „geöffnet“. Das gilt höchstens 16 Stunden, danach wieder automatisch. |

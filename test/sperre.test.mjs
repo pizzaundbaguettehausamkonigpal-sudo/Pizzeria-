@@ -14,6 +14,9 @@ test("Zutat aus: auch Gerichte, die sie nur in der Zutatenliste haben, sind gesp
   assert.ok(names(w, "zwiebel").includes("Pizza Cipolla") && names(w, "zwiebel").includes("Basic Salat"));
   assert.ok(names(w, "frische tomaten").includes("Basic Salat") && names(w, "frische tomaten").includes("Königs Bowl"));
   assert.ok(names(w, "champignons").includes("Pizza Funghi"));
+  for (const t of ["champignons", "zwiebel", "paprika", "frische tomaten", "mais"]) assert.ok(names(w, t).includes("Baguette Veggie"), t);
+  for (const t of ["chicken", "hähnchen"]) for (const n of ["König Salat", "Pizza Chicken", "Baguette Chicken", "Pomm Chicken"]) assert.ok(names(w, t).includes(n), t + " " + n);
+  assert.ok(!names(w, "chicken").includes("6er Nuggets"));
 });
 
 test("Gericht von Hand aus: es zählt nur der Name, nicht die Beschreibung", () => {
