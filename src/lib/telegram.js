@@ -70,6 +70,8 @@ export async function tgAll(env, text) {
 }
 
 export async function tgApi(env, method, body) {
+  // Aufruf aus der App (src/lib/app.js): Die Antwort geht an die App statt an Telegram
+  if (env.APP_REPLIES && body && body.chat_id === "app") { env.APP_REPLIES.push(String(body.text || "")); return { ok: true, result: {} }; }
   try {
     const r = await fetch("https://api.telegram.org/bot" + env.TELEGRAM_BOT_TOKEN + "/" + method, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body || {}) });
     return await r.json().catch(() => ({ ok: false }));
