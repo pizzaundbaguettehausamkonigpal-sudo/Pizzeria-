@@ -77,29 +77,40 @@ export async function sendMail(env, to, subject, text, filename, pdf) {
 }
 
 // ---------- Mail-Zähler (Grenze des Mail-Dienstes) ----------
-// Resend im Gratistarif: höchstens 100 Mails pro Tag und 3.000 pro Monat. Pro Bestellung gehen 3–5 Mails raus,
-// die Grenze ist also bei etwa 25 Bestellungen am Tag erreicht. Darüber bleiben Mails liegen (Bestellungen gehen nicht verloren).
+// Resend im Tarif Pro: 50.000 Mails pro Monat, keine Tagesgrenze. Pro Bestellung gehen 3–5 Mails raus.
 // Gezählt wird in D1 (Tabelle counters, "mail:JJJJ-MM-TT", Tag nach UTC wie bei Resend), damit KV nicht zusätzlich belastet wird.
-// Telegram-Warnung einmal bei MAIL_WARN Mails am Tag und einmal, wenn Resend Mails wegen der Grenze ablehnt.
-export const MAIL_WARN = 80, MAIL_DAY_LIMIT = 100;
-const TIP = "\n\nAbhilfe: Bei resend.com den Tarif auf „Pro“ umstellen (20 $ im Monat, keine Tagesgrenze, 50.000 Mails im Monat). Das machen die Inhaber im Resend-Konto.";
+// Die Monatssumme zählt nach Kalendermonat; der Abrechnungszeitraum bei Resend kann davon abweichen.
+// Telegram-Warnung einmal im Monat ab MAIL_WARN Mails und einmal am Tag, wenn Resend Mails wegen einer Grenze ablehnt.
+export const MAIL_WARN = 40000, MAIL_MONTH_LIMIT = 50000;
+const TIP = "\n\nAbhilfe: Bei resend.com unter „Usage“ Verbrauch und Tarif prüfen. Das macht Abuzer im Resend-Konto.";
+const zahl = (n) => Number(n).toLocaleString("de-DE");
+const monthSum = async (D, month) => { const r = await D.prepare("SELECT SUM(val) AS s FROM counters WHERE name LIKE ?").bind("mail:" + month + "-%").first(); return Number(r && r.s) || 0; };
 export async function countMail(env, ok, status, err) {
   if (!env.DB) return 0;
   try {
-    const D = await db(env), day = new Date().toISOString().slice(0, 10);
+    const D = await db(env), day = new Date().toISOString().slice(0, 10), month = day.slice(0, 7);
     if (ok) {
       const r = await D.prepare("INSERT INTO counters (name, val) VALUES (?, 1) ON CONFLICT(name) DO UPDATE SET val = val + 1 RETURNING val").bind("mail:" + day).first();
-      const n = Number(r && r.val) || 0;
-      if (n === MAIL_WARN) await tgAll(env, "📧 Heute sind schon " + n + " E-Mails verschickt worden. Im Gratistarif des Mail-Dienstes gehen höchstens " + MAIL_DAY_LIMIT + " pro Tag raus (neuer Tag ab 1 Uhr nachts, im Sommer ab 2 Uhr). Danach kommen Bestätigungen und Rechnungen erst später an. Bestellungen kommen weiter normal an." + TIP);
-      return n;
+      const m = await monthSum(D, month);
+      if (m >= MAIL_WARN) {
+        const w = await D.prepare("INSERT OR IGNORE INTO counters (name, val) VALUES (?, 1)").bind("mailwarn:" + month).run();
+        if (w && w.meta && w.meta.changes) await tgAll(env, "📧 In diesem Monat sind schon " + zahl(m) + " E-Mails verschickt worden. Im Tarif des Mail-Dienstes sind " + zahl(MAIL_MONTH_LIMIT) + " im Monat enthalten." + TIP);
+      }
+      return Number(r && r.val) || 0;
     }
-    // Ablehnung wegen Kontingent (Tages- oder Monatsgrenze): nur einmal am Tag melden
-    if (status === 429 && /quota|limit/i.test(err || "")) {
+    // Ablehnung wegen Kontingent: nur einmal am Tag melden
+    if (status === 429 && /quota/i.test(err || "")) {
       const r = await D.prepare("INSERT OR IGNORE INTO counters (name, val) VALUES (?, 1)").bind("mailquota:" + day).run();
-      if (r && r.meta && r.meta.changes) await tgAll(env, "⚠️ Der Mail-Dienst lehnt gerade E-Mails ab, weil die Grenze des Gratistarifs erreicht ist (" + (/month/i.test(err) ? "Monatsgrenze 3.000" : "Tagesgrenze " + MAIL_DAY_LIMIT) + "). Bestellungen kommen weiter an. Bestätigungen und Rechnungen werden automatisch später erneut versucht; fehlende Rechnungen lassen sich mit „rechnung NR“ nachschicken." + TIP);
+      if (r && r.meta && r.meta.changes) await tgAll(env, "⚠️ Der Mail-Dienst lehnt gerade E-Mails ab, weil eine Sendegrenze erreicht ist. Bestellungen kommen weiter an. Bestätigungen und Rechnungen werden automatisch später erneut versucht; fehlende Rechnungen lassen sich mit „rechnung NR“ nachschicken." + TIP);
     }
   } catch (e) { console.log("Mail-Zähler-Fehler", String(e)); }
   return 0;
+}
+
+// Mails in diesem Monat (für Status-Anzeigen)
+export async function mailsThisMonth(env) {
+  if (!env.DB) return null;
+  try { return await monthSum(await db(env), new Date().toISOString().slice(0, 7)); } catch (e) { return null; }
 }
 
 // Mails heute (für Status-Anzeigen)

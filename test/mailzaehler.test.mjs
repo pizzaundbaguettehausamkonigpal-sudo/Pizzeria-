@@ -1,4 +1,4 @@
-// Mail-Zähler: Warnung in Telegram, bevor die Tagesgrenze des Mail-Dienstes (Resend Free: 100/Tag) erreicht ist
+// Mail-Zähler: Warnung in Telegram, bevor die Monatsmenge des Mail-Dienstes (Resend Pro: 50.000) erreicht ist
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { loadWorker, memD1, memKV } from "./helpers.mjs";
@@ -11,19 +11,30 @@ function world(respond) {
   return { DB, at: (iso) => loadWorker({ now: iso, kvStore: store, env: { ...ENV, DB }, respond }) };
 }
 
-test("Bei der 80. Mail des Tages kommt genau eine Warnung in Telegram", { timeout: 20000 }, async () => {
+test("Ab 40.000 Mails im Monat kommt genau eine Warnung in Telegram", { timeout: 20000 }, async () => {
   const W = world();
   const w = W.at("2026-12-07T12:00:00+01:00");
-  for (let i = 0; i < 79; i++) assert.equal(await w.fns.sendMail(w.env, "kunde@example.com", "Test", "x"), true);
-  assert.equal(tgTexts(w.calls).filter((t) => /E-Mails verschickt/.test(t)).length, 0, "vor 80 keine Warnung");
+  await w.fns.sendMail(w.env, "kunde@example.com", "Test", "x"); // legt die Zählertabelle an
+  W.DB.sql.prepare("INSERT INTO counters (name, val) VALUES ('mail:2026-12-01', 39997)").run();
+  W.DB.sql.prepare("INSERT INTO counters (name, val) VALUES ('mail:2026-11-30', 45000)").run(); // Vormonat zählt nicht
+  await w.fns.sendMail(w.env, "kunde@example.com", "Test", "x");
+  assert.equal(tgTexts(w.calls).filter((t) => /E-Mails verschickt/.test(t)).length, 0, "vor 40.000 keine Warnung");
+  await w.fns.sendMail(w.env, "kunde@example.com", "Test", "x");
   await w.fns.sendMail(w.env, "kunde@example.com", "Test", "x");
   const warn = tgTexts(w.calls).filter((t) => /E-Mails verschickt/.test(t));
-  assert.equal(warn.length, 1);
-  assert.match(warn[0], /80 E-Mails/);
-  assert.match(warn[0], /Pro/);
-  for (let i = 0; i < 10; i++) await w.fns.sendMail(w.env, "kunde@example.com", "Test", "x");
-  assert.equal(tgTexts(w.calls).filter((t) => /E-Mails verschickt/.test(t)).length, 1, "nur einmal pro Tag");
-  assert.equal(await w.fns.mailsToday(w.env), 90);
+  assert.equal(warn.length, 1, "nur einmal im Monat");
+  assert.match(warn[0], /40\.000 E-Mails/);
+  assert.match(warn[0], /50\.000/);
+  assert.doesNotMatch(warn[0], /Gratistarif/);
+  assert.equal(await w.fns.mailsThisMonth(w.env), 40001);
+});
+
+test("Mehr als 100 Mails am Tag lösen keine Warnung mehr aus", { timeout: 20000 }, async () => {
+  const W = world();
+  const w = W.at("2026-12-07T12:00:00+01:00");
+  for (let i = 0; i < 110; i++) await w.fns.sendMail(w.env, "kunde@example.com", "Test", "x");
+  assert.equal(tgTexts(w.calls).filter((t) => /E-Mails/.test(t)).length, 0);
+  assert.equal(await w.fns.mailsToday(w.env), 110);
 });
 
 test("Neuer Tag (UTC) beginnt wieder bei 0", { timeout: 20000 }, async () => {
@@ -44,11 +55,11 @@ test("Lehnt der Mail-Dienst wegen der Grenze ab, kommt einmal am Tag eine Warnun
   await w.fns.sendMail(w.env, "kunde@example.com", "Test", "x");
   const warn = tgTexts(w.calls).filter((t) => /lehnt gerade E-Mails ab/.test(t));
   assert.equal(warn.length, 1);
-  assert.match(warn[0], /Tagesgrenze 100/);
+  assert.match(warn[0], /Sendegrenze/);
   assert.equal(await w.fns.mailsToday(w.env), 0);
 });
 
-test("Andere Fehler (z. B. Dienst gestört) lösen keine Grenz-Warnung aus", { timeout: 20000 }, async () => {
+test("Andere Fehler (Dienst gestört, zu viele Anfragen) lösen keine Grenz-Warnung aus", { timeout: 20000 }, async () => {
   const W = world(async (u) => (u.includes("api.resend.com") ? new Response("{}", { status: 503 }) : null));
   const w = W.at("2026-12-07T12:00:00+01:00");
   assert.equal(await w.fns.sendMail(w.env, "kunde@example.com", "Test", "x"), false);
