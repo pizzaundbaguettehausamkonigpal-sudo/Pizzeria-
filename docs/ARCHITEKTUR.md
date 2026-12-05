@@ -37,7 +37,7 @@ Cloudflare baut aus `src/worker.js` und allen importierten Dateien automatisch e
 | `rechnung.js` | Rechnungs-PDF, Steuersätze, Rechnungsversand |
 | `archiv.js` | Rechnungsarchiv (R2) und Storno |
 | `umsatz.js` | Umsatzbuch (nur bezahlte Bestellungen), Steueraufteilung |
-| `abrechnung.js` | Monatsabrechnung der online bezahlten Bestellungen (PDF, CSV, Stripe-Abgleich) |
+| `abrechnung.js` | Monatsabrechnung der online bezahlten Bestellungen (PDF, CSV, Stripe-Abgleich) und Umsatz-Ansicht der Inhaber-App (`/api/app/revenue`) |
 | `berichte.js` | Beliebte Gerichte, Tagesbericht, Bewertungs-Mails |
 | `laden.js` | Steuerung im Laden: Wartezeit, Lieferung pausieren, Ausverkauft, Status-Knöpfe |
 | `telegram.js` | Telegram-Bot: Nachrichten, Hauptmenü, Befehle, Webhook, bezahlt/Rechnung |
