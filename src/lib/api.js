@@ -3,7 +3,7 @@
 import { GUELTIG_MS, getJSON, json, same, setJSON } from "./basis.js";
 import { handleRoute } from "./google.js";
 import { db } from "./datenbank.js";
-import { getOps } from "./laden.js";
+import { getOps, outList } from "./laden.js";
 import { TS_SITEKEY, deleteCustomer, handleAcct } from "./konten.js";
 import { PAY_ENABLED, handleCheckout, listOrders, saveOrder } from "./bestellung.js";
 import { handleStripeWebhook } from "./stripe.js";
@@ -53,7 +53,11 @@ export async function handleApi(req, env) {
     if (path === "/menu") return json(await loadMenu(env)); // geltende Speisekarte (Grundkarte + Änderungen der Inhaberin)
     if (path === "/events") return json((await getJSON(kv, "events")) || {});
     if (path === "/rating") return json((await getJSON(kv, "rating")) || {});
-    if (path === "/ops") { const o = await getOps(env); return json({ wait: o.wait || null, delOff: !!o.delOff, out: o.out || [] }); }
+    if (path === "/ops") {
+      const o = await getOps(env), out = o.out || [];
+      const hit = out.length ? outList(await loadMenu(env), out) : { dishes: [], tops: [] };
+      return json({ wait: o.wait || null, delOff: !!o.delOff, out, blocked: hit.dishes.map((d) => d.key), tops: hit.tops });
+    }
     if (path === "/popular") return json((await getJSON(kv, "popular")) || { keys: [] });
     if (path === "/ordno") {
       const sp = new URL(req.url).searchParams, oid = sp.get("id") || "", tk = sp.get("t") || "";

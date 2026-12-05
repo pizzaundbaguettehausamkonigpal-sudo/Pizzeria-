@@ -2,11 +2,12 @@
 // Nur mit Inhaber-Sitzung (Prüfung in api.js). Was der Bot als Antwort schreiben würde, geht als "message" an die App.
 import { getJSON, json, setJSON } from "./basis.js";
 import { ACCESS, markPaid, resendInvoice } from "./telegram.js";
-import { getOps, setOrderStatus, ST_NAME } from "./laden.js";
+import { getOps, outList, setOrderStatus, ST_NAME } from "./laden.js";
 import { archiveInfo, stornoAsk, stornoDo } from "./archiv.js";
 import { selfCheck } from "./selbsttest.js";
 import { PAY_METHODS } from "./umsatz.js";
 import { loadMenu } from "./karte.js";
+import { revenueFile, revenueView } from "./abrechnung.js";
 
 export const APP_CHAT = "app";
 const SPECIAL = ["__p28", "__p24", "__bag"];
@@ -24,7 +25,9 @@ async function shop(env) {
   const hidden = new Set(menu.HIDDEN || []);
   const dishes = [];
   for (const [c, C] of Object.entries(menu.MENU)) C.items.forEach((it, i) => { if (!hidden.has(c + "|" + i)) dishes.push(it[0]); });
-  return json({ ops: { wait: ops.wait || null, delOff: !!ops.delOff, out: ops.out || [] }, tops: menu.TOPS.map((t) => t[0]), dishes: [...new Set(dishes)] });
+  const blocked = outList(menu, ops.out).dishes.map((d) => d.name);
+  const veg = menu.TOPS.filter((t) => t[1] !== "m").map((t) => t[0]);
+  return json({ ops: { wait: ops.wait || null, delOff: !!ops.delOff, out: ops.out || [] }, tops: menu.TOPS.map((t) => t[0]), veg, dishes: [...new Set(dishes)], blocked });
 }
 
 async function saveOps(env, change) {
@@ -63,6 +66,8 @@ export async function appApi(env, path, b) {
     // Storno wie im Bot in zwei Schritten: erst die Rückfrage, mit confirm: true wird storniert
     if (path === "/app/order/storno") return bot(env, (e) => (b.confirm === true ? stornoDo(e, APP_CHAT, no) : stornoAsk(e, APP_CHAT, no)));
   }
+  if (path === "/app/revenue") return revenueView(env, b.ym);
+  if (path === "/app/revenue/file") return revenueFile(env, b.ym, b.kind);
   if (path === "/app/archive") return bot(env, (e) => archiveInfo(e));
   if (path === "/app/check") return bot(env, (e) => selfCheck(e, true));
   if (path === "/app/access") return json({ services: ACCESS.map((a) => ({ key: a.k, icon: a.i, name: a.n, purpose: a.f, url: a.u, login: a.login, way: a.way, role: a.role, note: a.note })) });

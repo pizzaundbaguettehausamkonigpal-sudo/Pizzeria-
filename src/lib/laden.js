@@ -12,21 +12,50 @@ export const SPECIAL_OUT = { __p28: "großer Pizzateig (28 cm)", __p24: "kleiner
 
 export const outLabel = (t) => SPECIAL_OUT[t] || t;
 
+// Zutaten, die auf der Karte unterschiedlich geschrieben stehen
+const ZUTAT_FORMEN = [
+  [/^(gekochte[sn]? )?ei(er)?$/, /(?<!\p{L})ei(er)?(?!\p{L})/u],
+  [/^(frische )?tomaten?$/, /(?<!\p{L})tomate/u],
+  [/^zwiebeln?$/, /(?<!\p{L})zwiebel/u],
+  [/^champignons?$/, /(?<!\p{L})champignon/u],
+];
+function zutatMuster(menu, term) {
+  const form = ZUTAT_FORMEN.find(([t]) => t.test(term));
+  if (form) return form[1];
+  const top = ((menu && menu.TOPS) || []).some((x) => x[0].toLowerCase() === term);
+  return top ? new RegExp("(?<!\\p{L})" + term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "u") : null;
+}
+// Trifft „ausverkauft: term“ auf diesen Text zu? Zutaten nach Wortanfang, alles andere wie bisher als Teil des Textes
+function outTreffer(menu, term, text) {
+  const re = zutatMuster(menu, term), s = String(text || "").toLowerCase();
+  return re ? re.test(s) : s.includes(term);
+}
+// Gericht gesperrt? Bei Zutaten zählt auch die Zutatenliste (Beschreibung), sonst nur der Name
+const dishOut = (menu, out, it) => out.some((t) => outTreffer(menu, t, it[0]) || (!!zutatMuster(menu, t) && outTreffer(menu, t, it[1])));
+const dishName = (C, it) => (C.prefix && !it[0].startsWith(C.prefix.trim()) ? C.prefix + it[0] : it[0]);
+
+// Alle wegen ausverkaufter Zutaten oder Gerichte gesperrten Gerichte und Extra-Zutaten (Teig und „alle Baguettes“ prüft soldOutHit)
+export function outList(menu, out) {
+  const dishes = [], hidden = Array.isArray(menu.HIDDEN) ? menu.HIDDEN : [];
+  if (!out || !out.length) return { dishes, tops: [] };
+  for (const [c, C] of Object.entries(menu.MENU)) C.items.forEach((it, i) => { if (!hidden.includes(c + "|" + i) && dishOut(menu, out, it)) dishes.push({ key: c + "|" + i, name: dishName(C, it) }); });
+  return { dishes, tops: menu.TOPS.map((t) => t[0]).filter((n) => out.some((t) => outTreffer(menu, t, n))) };
+}
+
 export function soldOutHit(menu, cart, out) {
   if (!Array.isArray(cart)) return "";
   const hidden = Array.isArray(menu.HIDDEN) ? menu.HIDDEN : [];
   for (const l of cart) { const [c, i] = String((l && l.key) || "").split("|"); if (hidden.includes(c + "|" + i)) { const it = menu.MENU[c] && menu.MENU[c].items[Number(i)]; return (it && it[0]) || "Gericht"; } }
   if (!out || !out.length) return "";
-  const hit = (s) => out.some((t) => String(s || "").toLowerCase().includes(t));
   for (const l of cart) {
     const [c, i] = String((l && l.key) || "").split("|");
     const it = menu.MENU[c] && menu.MENU[c].items[Number(i)];
-    if (it && hit(it[0])) return it[0];
+    if (it && dishOut(menu, out, it)) return it[0];
     const sz = String((l && l.key) || "").split("|")[2];
     if (c === "pizza" && ((out.includes("__p24") && sz === "0") || (out.includes("__p28") && sz === "1"))) return "Pizza " + (sz === "0" ? "24" : "28") + " cm (Teig ausverkauft)";
     if (c === "baguette" && out.includes("__bag")) return "Baguette";
     const tops = l && l.sel && Array.isArray(l.sel.tops) ? l.sel.tops : [];
-    for (const tp of tops) if (hit(tp)) return tp;
+    for (const tp of tops) if (out.some((t) => outTreffer(menu, t, tp))) return tp;
   }
   return "";
 }
@@ -51,11 +80,11 @@ export async function opsCommand(env, raw) {
     let menu = null;
     try { menu = await loadMenu(env); } catch (e) {}
     const names = [];
-    if (menu) { for (const c of Object.values(menu.MENU)) for (const it of c.items) if (it[0].toLowerCase().includes(term)) names.push(it[0]); for (const tp of menu.TOPS) if (tp[0].toLowerCase().includes(term)) names.push(tp[0] + " (Zutat)"); }
+    if (menu) { const hit = outList(menu, [term]); names.push(...hit.dishes.map((d) => d.name), ...hit.tops.map((n) => n + " (Zutat)")); }
     if (menu && !names.length) return "❓ Nichts auf der Karte passt zu „" + term + "“. Bitte so schreiben, wie es auf der Karte steht, z. B. „sucuk aus“.";
     ops.out = [...new Set([...(ops.out || []), term])].slice(0, 30);
     await save();
-    return "⛔ Ausverkauft: " + term + "\nBetrifft: " + names.slice(0, 12).join(", ") + (names.length > 12 ? " …" : "") + "\nMit „" + term + " an“ wieder verfügbar.";
+    return "⛔ Ausverkauft: " + term + "\nBetrifft: " + names.slice(0, 30).join(", ") + (names.length > 30 ? " …" : "") + "\nMit „" + term + " an“ wieder verfügbar.";
   }
   m = t.match(/^(.{3,30}?) (an|wieder da|da|verfügbar)$/);
   if (m) { const term = m[1].replace(/^(die|der|das) /, ""); const before = (ops.out || []).length; ops.out = (ops.out || []).filter((x) => x !== term); await save(); return ops.out.length < before ? "✅ " + term + " ist wieder verfügbar." : "ℹ️ „" + term + "“ war nicht als ausverkauft markiert.\n" + status(); }

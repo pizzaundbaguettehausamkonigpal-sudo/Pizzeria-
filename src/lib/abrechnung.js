@@ -1,6 +1,6 @@
 // Monatsabrechnung der Online-Einnahmen (Stripe): PDF und CSV an die Geschäftsmail, Ablage im Archiv.
 // Teil von src/worker.js. Zahlungen vor Ort (bar/Karte) gehören in die Kasse und sind hier absichtlich nicht enthalten.
-import { berlinDate, berlinEpoch, getJSON, ymOf } from "./basis.js";
+import { berlinDate, berlinEpoch, getJSON, json, ymOf } from "./basis.js";
 import { db } from "./datenbank.js";
 import { refundsIn } from "./stripe.js";
 import { INV_COPY_TO, SELLER, b64, cwid, invRate, pdfBuild, pdfEsc } from "./rechnung.js";
@@ -102,6 +102,81 @@ async function abrData(env, ym) {
   return { orders, T, R, refunds, net, from, to };
 }
 
+// Artikel eines Monats mit Menge und Umsatz (Cent), größter Umsatz zuerst
+function abrArticles(orders) {
+  const art = {};
+  for (const { e } of orders) for (const x of e.items || []) {
+    const rate = invRate(x), k = x.name + "|" + rate, a = art[k] || (art[k] = { name: x.name, rate, qty: 0, g: 0 });
+    a.qty += x.qty;
+    a.g += Math.round(x.unit * 100) * x.qty;
+  }
+  return Object.values(art).sort((a, b) => b.g - a.g);
+}
+
+// Rechnet einen Monat durch und erzeugt PDF, CSV-Dateien und Mailtext. interim = laufender Monat („Zwischenstand“)
+async function abrBuild(env, ym, interim) {
+  const now = Date.now(), title = interim ? "Zwischenstand" : "Abrechnung";
+  const [yy, mm] = ym.split("-");
+  const D = await abrData(env, ym), { orders, T, R, refunds, net } = D;
+  const st = await stripeMonth(env, D.from, D.to);
+  const eu = (c) => abrEur(c) + " €";
+  const table = (title, s) => {
+    const sum = s.g7 + s.g19, sumN = s.n7 + s.n19;
+    return [
+      { s: title, bold: true, size: 11, gap: 17 },
+      { c: ["Steuersatz", "Netto", "MwSt.", "Brutto", ""], bold: true },
+      { c: ["7 % (Speisen, anteilige Zuschläge)", abrEur(s.n7), abrEur(s.g7 - s.n7), abrEur(s.g7), ""] },
+      { c: ["19 % (Getränke, anteilige Zuschläge)", abrEur(s.n19), abrEur(s.g19 - s.n19), abrEur(s.g19), ""] },
+      { c: ["Summe", abrEur(sumN), abrEur(sum - sumN), abrEur(sum), ""], bold: true, gap: 20 },
+    ];
+  };
+  const refLine = (x) => abrDate(x.t) + "  " + eu(x.amount) + (x.full ? " (vollständig)" : " (teilweise)") + (x.no ? ", Bestellung " + x.no : "") + (x.invNo ? ", Rechnung " + x.invNo : "") + ", Stripe " + x.charge + (x.g7 === null ? " – ursprüngliche Buchung nicht gefunden, nicht auf 7 %/19 % verteilt" : " – davon 7 %: " + eu(x.g7) + ", 19 %: " + eu(x.g19));
+  const stripeLines = st.ok
+    ? ["Zahlungseingänge laut Stripe: " + eu(st.charged) + (st.charged !== T.total ? " – Abweichung zur Abrechnung: " + eu(st.charged - T.total) + ", bitte prüfen" : " – stimmt mit der Abrechnung überein"),
+      "Erstattungen laut Stripe: " + eu(st.refunded),
+      "Stripe-Gebühren: " + eu(st.fees) + " (Betriebsausgabe, nicht vom Umsatz abziehen)",
+      st.other ? "Sonstige Buchungen bei Stripe: " + eu(st.other) : "",
+      "Auszahlungen auf das Bankkonto: " + (st.payouts.length ? eu(st.payouts.reduce((a, p) => a + p.amount, 0)) : "keine in diesem Monat"),
+      ...st.payouts.map((p) => "  " + abrDate(p.t) + "  " + eu(p.amount))].filter(Boolean)
+    : ["Gebühren und Auszahlungen konnten nicht gelesen werden (" + st.why + "). Bitte im Stripe-Dashboard unter „Berichte“ herunterladen."];
+  const notes = "Enthalten sind nur online über Stripe bezahlte Bestellungen, mit dem Datum der Zahlung. Zahlungen vor Ort (bar oder Karte) sind nicht enthalten und müssen vollständig in der Kasse erfasst sein. Liefergebühr und Aufschlag auf den Mindestbestellwert sind anteilig auf 7 % und 19 % verteilt. Erstattungen zählen im Monat der Erstattung. Bitte vom Steuerberater prüfen lassen.";
+  const xs = [56, 130, 215, 330, 430, 539];
+  const lines = [
+    { s: title + " Online-Einnahmen " + mm + "/" + yy, bold: true, size: 16, gap: 24 },
+    { s: SELLER.name + " · " + SELLER.owner },
+    { s: SELLER.street + ", " + SELLER.city + " · " + SELLER.tax },
+    { s: "Erstellt am " + abrDate(now), gap: 24 },
+    ...table("Einnahmen (" + T.n + " online bezahlte Bestellungen)", T),
+    { s: "darin Liefergebühren: " + eu(T.fee) + " · darin Aufschlag auf den Mindestbestellwert: " + eu(T.tip), gap: 22 },
+    { s: "Erstattungen in diesem Monat: " + refunds.length + ", zusammen " + eu(R.total) + (R.open ? " (davon nicht verteilt: " + eu(R.open) + ")" : ""), bold: true, gap: 16 },
+    ...refunds.map((x) => ({ s: refLine(x), size: 8.5 })),
+    { s: " " },
+    ...table("Nach Erstattungen" + (R.open ? " (ohne " + eu(R.open) + " nicht verteilte Erstattungen)" : ""), net),
+    { s: "Abgleich mit Stripe", bold: true, size: 11, gap: 17 },
+    ...stripeLines.map((s) => ({ s })),
+    { s: " " },
+    { s: "Einzelne Bestellungen", bold: true, size: 11, gap: 17 },
+    { c: ["Datum", "Bestellnr.", "Rechnung", "7 % brutto", "19 % brutto", "Gesamt"], x: xs, bold: true },
+    ...orders.map(({ e, v }) => ({ c: [abrDate(e.t), String(e.no || ""), e.invNo || "", abrEur(v.g7), abrEur(v.g19), abrEur(v.total)], x: xs })),
+    { s: " " },
+    { s: notes, size: 8.5 },
+  ];
+  const pdf = abrPdf(lines);
+  const rows = ["Datum;Uhrzeit;Bestellnr.;Rechnungsnr.;Vorgang;Brutto gesamt;darin Liefergebühr;darin Aufschlag Mindestbestellwert;Brutto 7 %;Netto 7 %;MwSt. 7 %;Brutto 19 %;Netto 19 %;MwSt. 19 %"];
+  for (const { e, v } of orders) rows.push([abrDate(e.t), abrTime(e.t), e.no || "", e.invNo || "", e.type, abrEur(v.total), abrEur(v.fee), abrEur(v.tip), abrEur(v.g7), abrEur(v.n7), abrEur(v.v7), abrEur(v.g19), abrEur(v.n19), abrEur(v.v19)].join(";"));
+  for (const x of refunds) {
+    const part = x.g7 === null ? ["", "", "", "", "", ""] : [-x.g7, -abrNet(x.g7, 7), -(x.g7 - abrNet(x.g7, 7)), -x.g19, -abrNet(x.g19, 19), -(x.g19 - abrNet(x.g19, 19))].map(abrEur);
+    rows.push([abrDate(x.t), abrTime(x.t), x.no || "", x.invNo || "", "Erstattung", abrEur(-x.amount), "", "", ...part].join(";"));
+  }
+  const arts = ["Artikel;MwSt.-Satz;Menge;Umsatz brutto;Netto;MwSt."].concat(abrArticles(orders).map((a) => [a.name, a.rate + " %", a.qty, abrEur(a.g), abrEur(abrNet(a.g, a.rate)), abrEur(a.g - abrNet(a.g, a.rate))].join(";")));
+  const files = [
+    { kind: "pdf", name: title + "-" + ym + ".pdf", bytes: pdf, type: "application/pdf" },
+    { kind: "orders", name: title + "-" + ym + "-Bestellungen.csv", bytes: abrCsv(rows), type: "text/csv; charset=utf-8" },
+    { kind: "articles", name: title + "-" + ym + "-Artikel.csv", bytes: abrCsv(arts), type: "text/csv; charset=utf-8" },
+  ];
+  return { D, st, files, stripeLines, refLine, notes };
+}
+
 // Am 1. jedes Monats: Abrechnung des Vormonats an die Geschäftsmail (PDF, 2 CSV-Dateien) und ins Archiv
 export async function monthlyReport(env, forceMonth) {
   const kv = env.DATA;
@@ -115,69 +190,8 @@ export async function monthlyReport(env, forceMonth) {
       if (await kv.get("rep:" + ym)) return;
     }
     const [yy, mm] = ym.split("-");
-    const D = await abrData(env, ym), { orders, T, R, refunds, net } = D;
-    const st = await stripeMonth(env, D.from, D.to);
+    const { D, files, stripeLines, refLine, notes } = await abrBuild(env, ym, false), { T, R, refunds, net } = D;
     const eu = (c) => abrEur(c) + " €";
-    const table = (title, s) => {
-      const sum = s.g7 + s.g19, sumN = s.n7 + s.n19;
-      return [
-        { s: title, bold: true, size: 11, gap: 17 },
-        { c: ["Steuersatz", "Netto", "MwSt.", "Brutto", ""], bold: true },
-        { c: ["7 % (Speisen, anteilige Zuschläge)", abrEur(s.n7), abrEur(s.g7 - s.n7), abrEur(s.g7), ""] },
-        { c: ["19 % (Getränke, anteilige Zuschläge)", abrEur(s.n19), abrEur(s.g19 - s.n19), abrEur(s.g19), ""] },
-        { c: ["Summe", abrEur(sumN), abrEur(sum - sumN), abrEur(sum), ""], bold: true, gap: 20 },
-      ];
-    };
-    const refLine = (x) => abrDate(x.t) + "  " + eu(x.amount) + (x.full ? " (vollständig)" : " (teilweise)") + (x.no ? ", Bestellung " + x.no : "") + (x.invNo ? ", Rechnung " + x.invNo : "") + ", Stripe " + x.charge + (x.g7 === null ? " – ursprüngliche Buchung nicht gefunden, nicht auf 7 %/19 % verteilt" : " – davon 7 %: " + eu(x.g7) + ", 19 %: " + eu(x.g19));
-    const stripeLines = st.ok
-      ? ["Zahlungseingänge laut Stripe: " + eu(st.charged) + (st.charged !== T.total ? " – Abweichung zur Abrechnung: " + eu(st.charged - T.total) + ", bitte prüfen" : " – stimmt mit der Abrechnung überein"),
-        "Erstattungen laut Stripe: " + eu(st.refunded),
-        "Stripe-Gebühren: " + eu(st.fees) + " (Betriebsausgabe, nicht vom Umsatz abziehen)",
-        st.other ? "Sonstige Buchungen bei Stripe: " + eu(st.other) : "",
-        "Auszahlungen auf das Bankkonto: " + (st.payouts.length ? eu(st.payouts.reduce((a, p) => a + p.amount, 0)) : "keine in diesem Monat"),
-        ...st.payouts.map((p) => "  " + abrDate(p.t) + "  " + eu(p.amount))].filter(Boolean)
-      : ["Gebühren und Auszahlungen konnten nicht gelesen werden (" + st.why + "). Bitte im Stripe-Dashboard unter „Berichte“ herunterladen."];
-    const notes = "Enthalten sind nur online über Stripe bezahlte Bestellungen, mit dem Datum der Zahlung. Zahlungen vor Ort (bar oder Karte) sind nicht enthalten und müssen vollständig in der Kasse erfasst sein. Liefergebühr und Aufschlag auf den Mindestbestellwert sind anteilig auf 7 % und 19 % verteilt. Erstattungen zählen im Monat der Erstattung. Bitte vom Steuerberater prüfen lassen.";
-    const xs = [56, 130, 215, 330, 430, 539];
-    const lines = [
-      { s: "Abrechnung Online-Einnahmen " + mm + "/" + yy, bold: true, size: 16, gap: 24 },
-      { s: SELLER.name + " · " + SELLER.owner },
-      { s: SELLER.street + ", " + SELLER.city + " · " + SELLER.tax },
-      { s: "Erstellt am " + abrDate(now), gap: 24 },
-      ...table("Einnahmen (" + T.n + " online bezahlte Bestellungen)", T),
-      { s: "darin Liefergebühren: " + eu(T.fee) + " · darin Aufschlag auf den Mindestbestellwert: " + eu(T.tip), gap: 22 },
-      { s: "Erstattungen in diesem Monat: " + refunds.length + ", zusammen " + eu(R.total) + (R.open ? " (davon nicht verteilt: " + eu(R.open) + ")" : ""), bold: true, gap: 16 },
-      ...refunds.map((x) => ({ s: refLine(x), size: 8.5 })),
-      { s: " " },
-      ...table("Nach Erstattungen" + (R.open ? " (ohne " + eu(R.open) + " nicht verteilte Erstattungen)" : ""), net),
-      { s: "Abgleich mit Stripe", bold: true, size: 11, gap: 17 },
-      ...stripeLines.map((s) => ({ s })),
-      { s: " " },
-      { s: "Einzelne Bestellungen", bold: true, size: 11, gap: 17 },
-      { c: ["Datum", "Bestellnr.", "Rechnung", "7 % brutto", "19 % brutto", "Gesamt"], x: xs, bold: true },
-      ...orders.map(({ e, v }) => ({ c: [abrDate(e.t), String(e.no || ""), e.invNo || "", abrEur(v.g7), abrEur(v.g19), abrEur(v.total)], x: xs })),
-      { s: " " },
-      { s: notes, size: 8.5 },
-    ];
-    const pdf = abrPdf(lines);
-    const rows = ["Datum;Uhrzeit;Bestellnr.;Rechnungsnr.;Vorgang;Brutto gesamt;darin Liefergebühr;darin Aufschlag Mindestbestellwert;Brutto 7 %;Netto 7 %;MwSt. 7 %;Brutto 19 %;Netto 19 %;MwSt. 19 %"];
-    for (const { e, v } of orders) rows.push([abrDate(e.t), abrTime(e.t), e.no || "", e.invNo || "", e.type, abrEur(v.total), abrEur(v.fee), abrEur(v.tip), abrEur(v.g7), abrEur(v.n7), abrEur(v.v7), abrEur(v.g19), abrEur(v.n19), abrEur(v.v19)].join(";"));
-    for (const x of refunds) {
-      const part = x.g7 === null ? ["", "", "", "", "", ""] : [-x.g7, -abrNet(x.g7, 7), -(x.g7 - abrNet(x.g7, 7)), -x.g19, -abrNet(x.g19, 19), -(x.g19 - abrNet(x.g19, 19))].map(abrEur);
-      rows.push([abrDate(x.t), abrTime(x.t), x.no || "", x.invNo || "", "Erstattung", abrEur(-x.amount), "", "", ...part].join(";"));
-    }
-    const art = {};
-    for (const { e } of orders) for (const x of e.items || []) {
-      const rate = invRate(x), k = x.name + "|" + rate, a = art[k] || (art[k] = { name: x.name, rate, qty: 0, g: 0 });
-      a.qty += x.qty;
-      a.g += Math.round(x.unit * 100) * x.qty;
-    }
-    const arts = ["Artikel;MwSt.-Satz;Menge;Umsatz brutto;Netto;MwSt."].concat(Object.values(art).sort((a, b) => b.g - a.g).map((a) => [a.name, a.rate + " %", a.qty, abrEur(a.g), abrEur(abrNet(a.g, a.rate)), abrEur(a.g - abrNet(a.g, a.rate))].join(";")));
-    const files = [
-      { name: "Abrechnung-" + ym + ".pdf", bytes: pdf, type: "application/pdf" },
-      { name: "Abrechnung-" + ym + "-Bestellungen.csv", bytes: abrCsv(rows), type: "text/csv; charset=utf-8" },
-      { name: "Abrechnung-" + ym + "-Artikel.csv", bytes: abrCsv(arts), type: "text/csv; charset=utf-8" },
-    ];
     // Ablage im Archiv: eine vorhandene Datei wird nie überschrieben
     let archived = false;
     if (env.ARCHIVE) {
@@ -204,4 +218,44 @@ export async function monthlyReport(env, forceMonth) {
     console.log("Abrechnung-Fehler", String(e));
     try { await kv.put("repstatus", "ausnahme"); } catch (e2) {}
   }
+}
+
+// ---------- Umsatz-Ansicht in der Inhaber-App (nur Online-Einnahmen) ----------
+const abrMonthOk = (ym) => typeof ym === "string" && /^20\d\d-(0[1-9]|1[0-2])$/.test(ym) && ym <= berlinDate(Date.now()).slice(0, 7);
+const abrKey = (ym, name) => "abrechnungen/" + ym.slice(0, 4) + "/" + name;
+
+export async function revenueView(env, ym) {
+  const month = ym || berlinDate(Date.now()).slice(0, 7);
+  if (!abrMonthOk(month)) return json({ error: "invalid" }, 400);
+  const D = await abrData(env, month), st = await stripeMonth(env, D.from, D.to);
+  const days = {};
+  for (const { e, v } of D.orders) {
+    const d = berlinDate(e.t), x = days[d] || (days[d] = { date: d, n: 0, total: 0 });
+    if (!e.storno) x.n++;
+    x.total += v.total;
+  }
+  let archived = false;
+  if (env.ARCHIVE) { try { archived = !!(await env.ARCHIVE.head(abrKey(month, "Abrechnung-" + month + ".pdf"))); } catch (e) {} }
+  return json({
+    ym: month, current: month === berlinDate(Date.now()).slice(0, 7), archived,
+    total: D.T, refunds: { ...D.R, list: D.refunds.map((x) => ({ t: x.t, amount: x.amount, no: x.no || "", full: !!x.full })) }, net: D.net,
+    days: Object.values(days),
+    articles: abrArticles(D.orders).slice(0, 30).map((a) => ({ name: a.name, qty: a.qty, total: a.g })),
+    orders: D.orders.map(({ e, v }) => ({ t: e.t, no: e.no || "", invNo: e.invNo || "", type: e.type || "", total: v.total, items: (e.items || []).map((x) => x.qty + "x " + x.name) })).reverse(),
+    stripe: st,
+  });
+}
+
+// Eine Datei zum Herunterladen: abgeschlossene Monate aus dem Archiv (unverändert), sonst frisch erzeugt. Legt nichts ab.
+export async function revenueFile(env, ym, kind) {
+  const suffix = { pdf: ".pdf", orders: "-Bestellungen.csv", articles: "-Artikel.csv" };
+  if (!abrMonthOk(ym) || !Object.hasOwn(suffix, kind)) return json({ error: "invalid" }, 400);
+  const interim = ym === berlinDate(Date.now()).slice(0, 7);
+  const type = kind === "pdf" ? "application/pdf" : "text/csv; charset=utf-8";
+  if (!interim && env.ARCHIVE) {
+    const name = "Abrechnung-" + ym + suffix[kind], o = await env.ARCHIVE.get(abrKey(ym, name));
+    if (o) return json({ name, type, data: b64(new Uint8Array(await o.arrayBuffer())), archived: true });
+  }
+  const f = (await abrBuild(env, ym, interim)).files.find((x) => x.kind === kind);
+  return json({ name: f.name, type, data: b64(f.bytes), archived: false });
 }
