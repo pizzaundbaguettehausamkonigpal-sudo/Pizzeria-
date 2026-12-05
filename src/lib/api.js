@@ -11,6 +11,7 @@ import { adminLogin, adminLogout, adminSession } from "./anmeldung.js";
 import { tgWebhook } from "./telegram.js";
 import { claudeReply } from "./claude.js";
 import { loadMenu, menuAdmin } from "./karte.js";
+import { appApi } from "./app.js";
 
 // Für die externe Überwachung (z. B. UptimeRobot, siehe docs/MONITORING.md): GET /api/health
 // Antwort 200 = alles in Ordnung, 503 = etwas Wichtiges fehlt. Keine geheimen Daten, nur kurze Prüfungen (Speicher, Datenbank, Archiv,
@@ -85,6 +86,7 @@ export async function handleApi(req, env) {
     const sess = await adminSession(b, env);
     if (!sess) return json({ error: "session" }, 401);
     const isOwner = sess.role === "owner";
+    if (path.startsWith("/app/")) return isOwner ? appApi(env, path, b) : json({ error: "forbidden" }, 403); // A-Intdesign App
     if (path === "/status") {
       if (b.kind === "pmode") {
         if ((b.mode === "d" || b.mode === "e") && Number(b.until) > Date.now()) {

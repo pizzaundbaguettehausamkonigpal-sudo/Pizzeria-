@@ -22,6 +22,7 @@ Cloudflare baut aus `src/worker.js` und allen importierten Dateien automatisch e
 |---|---|
 | `basis.js` | Grundbausteine: Konstanten, JSON/KV-Helfer, Zeit (Berlin), Formatierung |
 | `api.js` | HTTP-API (`/api/…`) und Statusadresse `/api/health` |
+| `app.js` | Schnittstelle für die A-Intdesign App (`/api/app/…`, nur Inhaber): Laden, Bestellstatus, bezahlt, Rechnung, Storno, Archiv, Prüfung, Zugänge – gleiche Funktionen wie der Bot |
 | `anmeldung.js` | Anmeldung Inhaber-/Mitarbeiterbereich (Sitzung, Sperre) |
 | `oeffnung.js` | Öffnungszeiten, Wunschzeit/Vorbestellung |
 | `speisekarte.js` | Speisekarte: Prüfung (`validateMenu`) und Preisberechnung (`priceCart`) |
