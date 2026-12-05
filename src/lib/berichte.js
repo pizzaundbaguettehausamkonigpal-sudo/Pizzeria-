@@ -1,12 +1,10 @@
-// Berichte: beliebte Gerichte, Tagesbericht, Bewertungs-Mails, Monatsabrechnung
+// Berichte: beliebte Gerichte, Tagesbericht, Bewertungs-Mails (Monatsabrechnung: abrechnung.js)
 // Teil von src/worker.js (aufgeteilt in Paket 13). Verweise auf andere Teile stehen in den import-Zeilen.
 import { ORDER_TTL_S, berlinDate, berlinEpoch, berlinNow, getJSON, setJSON, shortHash, ymOf } from "./basis.js";
-import { db } from "./datenbank.js";
 import { sendMail } from "./versand.js";
 import { listOrders } from "./bestellung.js";
 import { refundsIn } from "./stripe.js";
 import { tgApi, tgRecipients } from "./telegram.js";
-import { INV_COPY_TO, b64, invRate } from "./rechnung.js";
 import { payGroup, vatSplit } from "./umsatz.js";
 
 // ---------- Beliebte Gerichte (aus dem Umsatzbuch der letzten 60 Tage) ----------
@@ -80,61 +78,4 @@ export async function reviewMails(env) {
       if (ok) { o.reviewSent = true; await setJSON(kv, "o:" + o.id, o, { expirationTtl: ORDER_TTL_S }); await kv.put(mk, "1", { expirationTtl: 60 * 86400 }); }
     }
   } catch (e) { console.log("Bewertungs-Mail-Fehler", String(e)); }
-}
-
-// Am 1. jedes Monats: Aufstellung des Vormonats an die Geschäftsmail (Zusammenfassung + 2 CSV-Dateien für Excel)
-export async function monthlyReport(env, forceMonth) {
-  const kv = env.DATA;
-  try {
-    if (!env.RESEND_API_KEY) return;
-    const now = Date.now(), today = berlinDate(now);
-    let ym = forceMonth;
-    if (!ym) {
-      if (today.slice(8, 10) !== "01") return;
-      ym = berlinDate(berlinEpoch(today.slice(0, 8) + "01", "00:00") - 3600000).slice(0, 7);
-      if (await kv.get("rep:" + ym)) return;
-    }
-    const list = [];
-    let cursor;
-    do {
-      const r = await kv.list({ prefix: "led:" + ym + ":", cursor, limit: 1000 });
-      for (const k of r.keys) { const e = await getJSON(kv, k.name); if (e) list.push(e); }
-      cursor = r.list_complete ? null : r.cursor;
-    } while (cursor);
-    list.sort((a, b) => a.t - b.t);
-    const eu = (c) => (c / 100).toFixed(2).replace(".", ",");
-    const dt = (ts) => new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date(ts));
-    const tm = (ts) => new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", hour: "2-digit", minute: "2-digit" }).format(new Date(ts));
-    const Z = () => ({ n: 0, g7: 0, n7: 0, v7: 0, g19: 0, n19: 0, v19: 0, tip: 0, fee: 0, total: 0 });
-    const S = { online: Z(), bar: Z(), karte: Z(), vorort: Z() }, T = Z(), art = {};
-    const PAYTXT = { online: "Online (Stripe)", bar: "Vor Ort bar", karte: "Vor Ort Karte", vorort: "Vor Ort (Zahlart nicht angegeben)" };
-    const rows = ["Datum;Uhrzeit;Bestellnr.;Rechnungsnr.;Zahlart;Art;Brutto gesamt;darin Liefergebühr;Trinkgeld (nicht umsatzsteuerbar);Brutto 7 %;Netto 7 %;MwSt. 7 %;Brutto 19 %;Netto 19 %;MwSt. 19 %"];
-    for (const e of list) {
-      const v = vatSplit(e), s = S[payGroup(e)];
-      for (const o of [s, T]) { if (!e.storno) o.n++; for (const f of ["g7", "n7", "v7", "g19", "n19", "v19", "tip", "fee", "total"]) o[f] += v[f]; }
-      rows.push([dt(e.t), tm(e.t), e.no || e.id.split(":")[1] || e.id, e.invNo || "", PAYTXT[payGroup(e)], e.type, eu(v.total), eu(v.fee), eu(v.tip), eu(v.g7), eu(v.n7), eu(v.v7), eu(v.g19), eu(v.n19), eu(v.v19)].join(";"));
-      for (const x of e.items || []) {
-        const rt = invRate(x), k = x.name + "|" + rt;
-        const a = art[k] || (art[k] = { name: x.name, rate: rt, qty: 0, g: 0 });
-        a.qty += x.qty;
-        a.g += Math.round(x.unit * 100) * x.qty;
-      }
-    }
-    const arts = ["Artikel;MwSt.-Satz;Menge;Umsatz brutto;Netto;MwSt."].concat(Object.values(art).sort((a, b) => b.g - a.g).map((a) => { const n = Math.round(a.g / (1 + a.rate / 100)); return [a.name, a.rate + " %", a.qty, eu(a.g), eu(n), eu(a.g - n)].join(";"); }));
-    const block = (title, s) => title + ": " + s.n + " Bestellungen, Umsatz brutto " + eu(s.total) + " €\n  Speisen und anteilige Liefergebühr 7 %: brutto " + eu(s.g7) + " €, netto " + eu(s.n7) + " €, MwSt. " + eu(s.v7) + " €\n  Getränke und anteilige Liefergebühr 19 %: brutto " + eu(s.g19) + " €, netto " + eu(s.n19) + " €, MwSt. " + eu(s.v19) + " €\n  Liefergebühren gesamt " + eu(s.fee) + " € (in den Steuersätzen enthalten), Trinkgeld (nicht umsatzsteuerbar) " + eu(s.tip) + " €\n  MwSt. gesamt: " + eu(s.v7 + s.v19) + " €";
-    const [yy, mm] = ym.split("-");
-    const mFrom = berlinEpoch(ym + "-01", "00:00") - 1, mTo = berlinEpoch(berlinDate(berlinEpoch(ym + "-01", "12:00") + 32 * 86400000).slice(0, 8) + "01", "00:00") - 1;
-    const refs = (await refundsIn(kv, mFrom, mTo)).filter((e) => ymOf(e.t) === ym), refSum = refs.reduce((a, e) => a + (e.amount || 0), 0);
-    const refTxt = refs.length ? "\n\nErstattungen über Stripe in diesem Monat: " + refs.length + ", zusammen " + eu(refSum) + " €. Sie sind in den Beträgen oben NICHT abgezogen (die Steuerkorrektur bitte mit dem Steuerberater klären):\n" + refs.map((e) => "  " + dt(e.t) + "  " + eu(e.amount) + " €" + (e.full ? " (vollständig)" : " (teilweise)") + (e.no ? ", Bestellung " + e.no : "") + (e.invNo ? ", Rechnung " + e.invNo : "") + ", Stripe " + e.charge).join("\n") : "";
-    const text = "Umsatzaufstellung " + mm + "/" + yy + " (Bestellungen über die Website)\n\n" + block("GESAMT", T) + "\n\n" + block("Online bezahlt (Stripe)", S.online) + "\n\n" + block("Vor Ort bar bezahlt", S.bar) + "\n\n" + block("Vor Ort mit Karte bezahlt", S.karte) + (S.vorort.n ? "\n\n" + block("Vor Ort bezahlt, Zahlart nicht angegeben (auch ältere Buchungen)", S.vorort) : "") + "\n\nIm Anhang: alle Bestellungen einzeln und alle Artikel mit Steuersatz (CSV-Dateien, mit Excel zu öffnen). Vor-Ort-Zahlungen bitte mit der Kasse abgleichen." + refTxt + "\n\nHinweise: Erstattungen sind getrennt aufgeführt und oben nicht abgezogen. Bestellungen per WhatsApp oder Telefon sind nicht enthalten. Vor-Ort-Bestellungen zählen erst, wenn sie im Telegram-Bot als bezahlt markiert sind, mit dem Datum der Zahlung (Buchungen vor dieser Umstellung wurden noch beim Eingang gezählt). Steuersätze: Speisen 7 %, Getränke 19 %, Liefergebühr anteilig; Trinkgeld als nicht umsatzsteuerbar behandelt (bitte vom Steuerberater prüfen lassen).";
-    const csv = (s) => b64(new TextEncoder().encode(String.fromCharCode(65279) + s));
-    let custCsv = "";
-    try { if (env.DB) { const D = await db(env); const cr = await D.prepare("SELECT id, email, name, phone, street, hnr, plz, city, created, last_seen FROM customers ORDER BY id").all(); const q = (v) => '"' + String(v == null ? "" : v).replace(/"/g, '""') + '"'; custCsv = ["Nr.;E-Mail;Name;Telefon;Straße;Nr.;PLZ;Ort;Konto seit;Zuletzt aktiv"].concat((cr.results || []).map((c) => [c.id, c.email, c.name, c.phone, c.street, c.hnr, c.plz, c.city, dt(c.created), dt(c.last_seen)].map(q).join(";"))).join("\r\n"); } } catch (e) {}
-    const r = await fetch("https://api.resend.com/emails", { method: "POST", headers: { Authorization: "Bearer " + env.RESEND_API_KEY, "content-type": "application/json" }, body: JSON.stringify({ from: env.INVOICE_FROM || "Pizza & Baguettehaus am Königspalast <rechnung@pizzeria-koenigspalast.de>", to: [INV_COPY_TO], subject: "Umsatzaufstellung " + mm + "/" + yy + ": " + eu(T.total) + " € (" + T.n + " Bestellungen)", text, attachments: [{ filename: "Umsatz-" + ym + "-Bestellungen.csv", content: csv(rows.join("\r\n")) }, { filename: "Umsatz-" + ym + "-Artikel.csv", content: csv(arts.join("\r\n")) }].concat(custCsv ? [{ filename: "Sicherung-Kundenkonten-" + ym + ".csv", content: csv(custCsv) }] : []) }) });
-    if (r.ok && !forceMonth) await kv.put("rep:" + ym, String(now), { expirationTtl: 60 * 86400 });
-    await kv.put("repstatus", (r.ok ? "ok " : "fehler-" + r.status + " ") + ym);
-    return r.ok;
-  } catch (e) {
-    try { await kv.put("repstatus", "ausnahme"); } catch (e2) {}
-  }
 }

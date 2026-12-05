@@ -129,7 +129,7 @@ test("Tagesbericht: getrennt nach online, bar, Karte; offene Posten und WhatsApp
   assert.match(txt, /WhatsApp-Anfragen: 1 \(kein Umsatz/);
 });
 
-test("Monatsbericht: Blöcke und CSV-Zahlart nach bar/Karte getrennt", async () => {
+test("Abrechnung: Zahlungen vor Ort sind nicht enthalten", async () => {
   const day = new Date("2026-12-07T12:00:00+01:00").getTime();
   const e = (id, pay, method, unit) => ({ id: "1:" + id, no: id, t: day, pay, method, type: "Abholung", items: [{ name: "X", qty: 1, unit, cat: "pizza" }], fee: 0, tip: 0 });
   const w = loadWorker({ now: "2027-01-01T08:00:00+01:00", env: { ...ENV, RESEND_API_KEY: "test" }, kv: { "led:2026-12:a": e("a", "online", "online", 10), "led:2026-12:b": e("b", "vorort", "bar", 20), "led:2026-12:c": e("c", "vorort", "karte", 30) } });
@@ -137,11 +137,6 @@ test("Monatsbericht: Blöcke und CSV-Zahlart nach bar/Karte getrennt", async () 
   const mail = w.calls.find((c) => c.url.includes("api.resend.com"));
   assert.ok(mail, "Mail an Mock");
   const body = JSON.parse(mail.init.body);
-  assert.match(body.text, /Vor Ort bar bezahlt: 1 Bestellungen, Umsatz brutto 20,00/);
-  assert.match(body.text, /Vor Ort mit Karte bezahlt: 1 Bestellungen, Umsatz brutto 30,00/);
-  assert.doesNotMatch(body.text, /Zahlart nicht angegeben/);
-  const csv = Buffer.from(body.attachments[0].content, "base64").toString("utf8");
-  assert.match(csv, /;Vor Ort bar;/);
-  assert.match(csv, /;Vor Ort Karte;/);
-  assert.match(csv, /;Online \(Stripe\);/);
+  assert.match(body.text, /Einnahmen \(1 online bezahlte Bestellungen\): brutto 10,00 €/);
+  assert.doesNotMatch(body.text, /20,00|30,00/);
 });

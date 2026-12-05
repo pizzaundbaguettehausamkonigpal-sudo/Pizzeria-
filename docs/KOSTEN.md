@@ -22,11 +22,11 @@ Stand: 05.12.2026. Preise und Grenzen ändern sich. **Maßgeblich ist immer die 
 
 **Cloudflare:** Mit Workers Paid gelten die engen Free-Grenzen (1.000 KV-Schreibvorgänge pro Tag, 10 ms Rechenzeit pro Anfrage) nicht mehr. Maßgeblich sind die inklusiven Mengen auf der Preisseite.
 
-**Resend:** Pro Bestellung gehen **3 bis 5 Mails** raus (im Code gezählt):
+**Resend:** Pro Bestellung gehen **2 bis 5 Mails** raus (im Code gezählt):
 1. Bestellbestätigung an den Kunden
 2. „fertig zur Abholung“ bzw. „unterwegs“ an den Kunden
-3. Rechnungskopie an das Geschäftspostfach
-4. Rechnung an den Kunden, wenn angefordert
+3. Rechnungskopie an das Geschäftspostfach (nur bei Online-Zahlung)
+4. Rechnung an den Kunden (nur bei Online-Zahlung und wenn angefordert)
 5. „Hat's geschmeckt?“ am nächsten Tag, wenn angekreuzt
 
 **Warnung:** Der Bot meldet in Telegram einmal im Monat, sobald 40.000 Mails verschickt wurden, und einmal am Tag, wenn Resend Mails wegen einer Grenze ablehnt. Der Selbsttest („check“) zeigt die Mails von heute und vom laufenden Kalendermonat.

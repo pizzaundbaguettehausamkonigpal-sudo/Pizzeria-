@@ -152,7 +152,7 @@ export async function handleCheckout(b, req, env) {
   const mailRaw = str(b.email, 120);
   const mail = okMail(mailRaw) ? mailRaw : "";
   if (!mail) return json({ error: "email" }, 400);
-  const invEmail = b.invoice || b.invoiceEmail ? mail : ""; // Rechnung geht an die Bestell-E-Mail (auch bei Zahlung vor Ort, dann nach Bezahlung)
+  const invEmail = !vorOrt && (b.invoice || b.invoiceEmail) ? mail : ""; // Rechnung vom System nur bei Online-Zahlung, an die Bestell-E-Mail
   const addr = lief ? str(b.addr, 200) : "";
   if (lief && addr.length < 6) return json({ error: "addr" }, 400);
   const billAddr = !lief && invEmail ? str(b.billAddr, 200) : "";
@@ -173,7 +173,7 @@ export async function handleCheckout(b, req, env) {
   if (lief && ops.delOff && !wt.date) return json({ error: "nodelivery" }, 409);
   const so = soldOutHit(menu, b.cart, ops.out);
   if (so) return json({ error: "soldout", item: so }, 409);
-  // Treue-Rabatt: 10 % auf Speisen und Getränke bei jeder 10. Bestellung mit Kundenkonto (nicht auf Liefergebühr und Trinkgeld)
+  // Treue-Rabatt: 10 % auf Speisen und Getränke bei jeder 10. Bestellung mit Kundenkonto (nicht auf Liefergebühr und Aufschlag)
   const origSum = priced.sum;
   let loyal = 0;
   try {
@@ -197,7 +197,7 @@ export async function handleCheckout(b, req, env) {
     const t = tierFor(r.km);
     if (origSum < t.min) {
       if (!b.tipFill) return json({ error: "min", min: t.min }, 400);
-      tip = Math.round((t.min - origSum) * 100) / 100; // Fehlbetrag wird als Trinkgeld aufgefüllt
+      tip = Math.round((t.min - origSum) * 100) / 100; // Fehlbetrag wird als Aufschlag berechnet (Feld „tip“)
     }
     fee = t.fee;
     km = Math.round(r.km * 10) / 10;
@@ -249,7 +249,7 @@ export async function handleCheckout(b, req, env) {
   };
   for (const x of priced.lines) item(x.name, [...x.det, x.note ? "Anmerkung: " + x.note : ""].filter(Boolean).join(" · "), Math.round(x.unit * 100), x.qty);
   if (fee > 0) item("Liefergebühr", `${String(km).replace(".", ",")} km Fahrstrecke`, Math.round(fee * 100), 1);
-  if (tip > 0) item("Trinkgeld (Aufrundung auf den Mindestbestellwert)", "", Math.round(tip * 100), 1);
+  if (tip > 0) item("Aufschlag auf den Mindestbestellwert", "", Math.round(tip * 100), 1);
   const r = await stripePost(env, "checkout/sessions", p);
   if (!r.ok || !r.j.url) {
     await kv.delete(`p:${id}`);

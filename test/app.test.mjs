@@ -55,8 +55,12 @@ test("Bestellung: Stand, bezahlt, Rechnung, Storno; Antworten kommen in die App 
   assert.equal(s.rec("12").status, "f");
   r = await s.call("order/paid", { no: "12", method: "bar" });
   assert.match(r.body.message, /als bezahlt markiert \(bar\)/);
-  assert.ok(s.rec("12").cashPaid && s.rec("12").invNo);
-  assert.match((await s.call("order/invoice", { no: "12" })).body.message, /Rechnung/);
+  assert.ok(s.rec("12").cashPaid && !s.rec("12").invNo, "vor Ort keine Rechnung vom System");
+  assert.match((await s.call("order/invoice", { no: "12" })).body.message, /keine Rechnung vom System/);
+  // früher ausgestellte Rechnung für eine Barzahlung: weiter abrufbar und stornierbar
+  const key = "o:" + s.w.kv.m.get("on:12");
+  s.w.kv.m.set(key, JSON.stringify({ ...s.rec("12"), invNo: "O-1001", invDate: Date.parse(NOW) }));
+  assert.match((await s.call("order/invoice", { no: "12" })).body.message, /Rechnung O-1001/);
   assert.match((await s.call("order/storno", { no: "12" })).body.message, /wirklich stornieren/);
   assert.ok(!s.rec("12").storno, "ohne Bestätigung wird nichts storniert");
   assert.match((await s.call("order/storno", { no: "12", confirm: true })).body.message, /ist storniert/);

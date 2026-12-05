@@ -4,7 +4,6 @@ import { ORDER_TTL_S, putStatus, setJSON } from "./basis.js";
 import { nextSeq } from "./datenbank.js";
 import { sendMail } from "./versand.js";
 import { archiveInvoice } from "./archiv.js";
-import { TIP_TAXFREE } from "./umsatz.js";
 
 // ---------- Rechnung (PDF, DIN A4) und Versand per E-Mail (Resend) ----------
 export const SELLER = { name: "Pizza & Baguettehaus am Königspalast", owner: "Inhaberin: Züleyha Kivanc (Einzelunternehmen)", street: "Westparkstraße 102", city: "47803 Krefeld", phone: "Telefon: 02151 4546528", mail: "pizzaundbaguettehausamkonigpal@gmail.com", tax: "Steuernummer: 117/5187/2618" };
@@ -103,8 +102,10 @@ export function buildInvoicePdf(rec, logo) {
   };
   addExtra("Liefergebühr" + (rec.km ? " (" + String(rec.km).replace(".", ",") + " km)" : ""), Math.round((rec.fee || 0) * 100));
   const tipC = Math.round((rec.tip || 0) * 100);
-  if (tipC > 0) { if (TIP_TAXFREE) rows.push({ name: "Trinkgeld (Aufrundung)", det: [], qty: 1, unitC: tipC, totC: tipC, rate: 0 }); else addExtra("Trinkgeld (Aufrundung)", tipC); }
-  let totalC = gross[7] + gross[19] + (TIP_TAXFREE ? tipC : 0);
+  // Aufschlag auf den Mindestbestellwert wird versteuert. Früher ausgestellte (archivierte) Rechnungen bleiben beim erneuten Senden unverändert.
+  const tipFree = !!rec.invArch && !rec.tipTax;
+  if (tipC > 0) { if (tipFree) rows.push({ name: "Trinkgeld (Aufrundung)", det: [], qty: 1, unitC: tipC, totC: tipC, rate: 0 }); else addExtra("Aufschlag Mindestbestellwert", tipC); }
+  let totalC = gross[7] + gross[19] + (tipFree ? tipC : 0);
   // Stornorechnung: alle Beträge negativ, Bezug auf die ursprüngliche Rechnung
   const sto = rec.stornoOf || null;
   if (sto) { rows.forEach((r) => { r.unitC = -r.unitC; r.totC = -r.totC; }); gross[7] = -gross[7]; gross[19] = -gross[19]; totalC = -totalC; }
@@ -156,7 +157,7 @@ export function buildInvoicePdf(rec, logo) {
     T("Nettobetrag " + rt + " %", 400, y, 9.5, false, false, true); T(money(net), R - 4, y, 9.5, false, false, true); y -= 13;
     T("enthaltene MwSt. " + rt + " %", 400, y, 9.5, false, false, true); T(money(vat), R - 4, y, 9.5, false, false, true); y -= 15;
   });
-  if (TIP_TAXFREE && tipC > 0) { T("Trinkgeld (nicht umsatzsteuerbar)", 400, y, 9.5, false, false, true); T(money(tipShown), R - 4, y, 9.5, false, false, true); y -= 15; }
+  if (tipFree && tipC > 0) { T("Trinkgeld (nicht umsatzsteuerbar)", 400, y, 9.5, false, false, true); T(money(tipShown), R - 4, y, 9.5, false, false, true); y -= 15; }
   Ln(330, y + 6, R, y + 6, 0.8);
   y -= 8;
   T(sto ? "Stornobetrag (brutto)" : "Gesamtbetrag (brutto)", 400, y, 11, true, false, true); T(money(totalC), R - 4, y, 11, true, false, true); y -= 18;
@@ -178,17 +179,20 @@ export function buildInvoicePdf(rec, logo) {
 
 export function b64(bytes) { let s = ""; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); return btoa(s); }
 
-// Rechnung nach jeder bezahlten Online-Bestellung: PDF an die Geschäftsmail, auf Wunsch auch an den Kunden.
+// Rechnung nur für online bezahlte Bestellungen: PDF ins Archiv und an die Geschäftsmail, auf Wunsch auch an den Kunden.
+// Zahlungen vor Ort bekommen keine neue Rechnung; früher ausgestellte (mit Nummer) können weiter versendet werden.
+export const hasInvoice = (rec) => !!rec && rec.pay !== "wa" && !!(rec.paid || (rec.cashPaid && rec.invNo));
 export async function sendInvoice(env, rec) {
   const kv = env.DATA;
   try {
-    if (!rec || !(rec.paid || rec.cashPaid) || rec.pay === "wa") return;
+    if (!hasInvoice(rec)) return;
     const mailDone = !env.RESEND_API_KEY || (rec.invBiz && (!rec.invEmail || rec.invCust));
     const archDone = !env.ARCHIVE || !!rec.invArch;
     if (mailDone && archDone) return;
     if (!rec.invNo) {
       const n = await nextSeq(env, "invseq", INV_START);
       rec.invNo = "O-" + n;
+      rec.tipTax = true;
       rec.invDate = rec.paidAt || Date.now();
       await setJSON(kv, "o:" + rec.id, rec, { expirationTtl: ORDER_TTL_S });
     }
@@ -198,7 +202,7 @@ export async function sendInvoice(env, rec) {
     if (!archDone) { const key = await archiveInvoice(env, rec, pdf, rec.invNo, rec.invDate || rec.paidAt || Date.now(), {}); if (key) { rec.invArch = key; await setJSON(kv, "o:" + rec.id, rec, { expirationTtl: ORDER_TTL_S }); } }
     if (!env.RESEND_API_KEY) { await setJSON(kv, "o:" + rec.id, rec, { expirationTtl: ORDER_TTL_S }); return; }
     if (!rec.invBiz) {
-      const body = (rec.paid ? "Neue bezahlte Online-Bestellung" : "Bestellung mit Zahlung vor Ort, als bezahlt markiert") + (rec.no ? " (Bestellnummer " + rec.no + ")" : "") + ". Die Rechnung " + rec.invNo + " liegt als PDF an.\n\nKunde: " + rec.name + (rec.phone ? "\nTelefon: " + rec.phone : "") + "\nArt: " + rec.type + (rec.addr ? " (" + rec.addr + ")" : "") + "\nBetrag: " + total + "\nRechnung an Kunde: " + (rec.invEmail ? "ja, an " + rec.invEmail : "nein, nicht angefordert") + "\n\nBitte diese E-Mail als Buchhaltungsbeleg aufbewahren.";
+      const body = (rec.paid ? "Neue bezahlte Online-Bestellung" : "Bestellung mit Zahlung vor Ort, als bezahlt markiert") + (rec.no ? " (Bestellnummer " + rec.no + ")" : "") + ". Die Rechnung " + rec.invNo + " liegt als PDF an.\n\nKunde: " + rec.name + (rec.phone ? "\nTelefon: " + rec.phone : "") + "\nArt: " + rec.type + (rec.addr ? " (" + rec.addr + ")" : "") + "\nBetrag: " + total + "\n\nBitte diese E-Mail als Buchhaltungsbeleg aufbewahren.";
       if (await sendMail(env, INV_COPY_TO, "Rechnung " + rec.invNo + ": " + (rec.paid ? "Online-Bestellung" : "Zahlung vor Ort") + (rec.no ? " Nr. " + rec.no : "") + " von " + rec.name + " (" + total + ")", body, fn, pdf)) rec.invBiz = true;
     }
     if (rec.invEmail && !rec.invCust) {
